@@ -1,0 +1,21 @@
+{
+  "name": "com.pollipond.tilelighting",
+  "version": "0.1.0",
+  "displayName": "Tile Lighting",
+  "description": "2D tile 光照系統：以 tile 為單位的光照傳播與平滑、URP Render Feature 合成、自發光補償 shader 系列。",
+  "unity": "6000.0",
+  "dependencies": {
+    "com.unity.render-pipelines.universal": "17.0.0",
+    "com.unity.modules.tilemap": "1.0.0"
+  },
+  "samples": [
+    {
+      "displayName": "Demo",
+      "description": "展示 tile 光照傳播、遮蔽、反彈染色與自發光效果的範例場景。",
+      "path": "Samples~/Demo"
+    }
+  ],
+  "author": {
+    "name": "PolliPond"
+  }
+}

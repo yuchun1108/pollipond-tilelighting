@@ -1,0 +1,19 @@
+{
+    "name": "PolliPond.TileLighting.Editor",
+    "rootNamespace": "Module.TileLighting.Editor",
+    "references": [
+        "PolliPond.TileLighting",
+        "Unity.RenderPipelines.Universal.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

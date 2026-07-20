@@ -1,0 +1,41 @@
+// Tile 光照共用取樣：composite（全螢幕壓暗）與各補償 shader
+//（Sprite-Glow 與 TileLighting/ 系列複製版）必須用一模一樣的計算，
+// 補償的除法才能與壓暗的乘法精確抵銷。
+// 引用前需先 include URP 的 Core.hlsl（TEXTURE2D 等巨集）。
+#ifndef TILE_LIGHTING_COMMON_INCLUDED
+#define TILE_LIGHTING_COMMON_INCLUDED
+
+// 壓暗乘數的下限：不歸零，讓補償 shader 的預除在全黑處也能精確還原
+// （乘 0 任何補償都救不回）。0.001 在畫面上與純黑無法區分（sRGB 約 3/255）。
+#define TILE_LIGHT_MIN_FACTOR 0.001
+
+TEXTURE2D(_TileLightTex);
+SAMPLER(sampler_TileLightTex);
+
+float4 _TileLightArea;    // xy: 光照範圍左下角世界座標, zw: 1 / 範圍世界尺寸
+float4 _TileLightAmbient; // rgb: 環境光下限（linear）
+float4 _TileLightTexSize; // xy: 貼圖像素尺寸, zw: 1 / 像素尺寸
+float _TileLightActive;   // 1 = 系統運作中（補償 shader 據此決定要不要補償）
+
+// 取樣某世界座標的畫面乘數 saturate(ambient + 光照)，
+// UV smoothstep 重整：單次取樣把 bilinear 升級成 Hermite 內插，漸層平滑無菱形稜線。
+half3 SampleTileLightFactor(float2 worldPosXY)
+{
+    float2 lightUV = (worldPosXY - _TileLightArea.xy) * _TileLightArea.zw;
+
+    half3 light = half3(0.0, 0.0, 0.0);
+    if (all(lightUV >= 0.0) && all(lightUV <= 1.0))
+    {
+        float2 st = lightUV * _TileLightTexSize.xy - 0.5;
+        float2 f = frac(st);
+        f = f * f * (3.0 - 2.0 * f);
+        float2 smoothUV = (floor(st) + 0.5 + f) * _TileLightTexSize.zw;
+        light = SAMPLE_TEXTURE2D(_TileLightTex, sampler_TileLightTex, smoothUV).rgb;
+    }
+
+    // saturate 保證乘數 <= 1：光只會壓暗、不會過曝提亮；
+    // 下限保證乘數 > 0：composite 與補償 shader 用同一下限，除法才能精確抵銷乘法
+    return clamp(_TileLightAmbient.rgb + light, TILE_LIGHT_MIN_FACTOR, 1.0);
+}
+
+#endif
