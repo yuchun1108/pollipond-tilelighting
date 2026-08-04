@@ -27,33 +27,13 @@ namespace Module.TileLighting
         public abstract Vector3 CellToWorld(Vector3Int cell);
 
         /// <inheritdoc/>
-        public abstract void GetCellOptics(
-            Vector3Int cell,
-            out float transmittance,
-            out Vector3 albedoLinear
-        );
+        public virtual Vector2 SolidDisplayOffset => Vector2.zero;
 
         /// <inheritdoc/>
-        public virtual bool TryGetCeilingOptics(
-            Vector3Int cell,
-            out float transmittance,
-            out Vector3 albedoLinear
-        )
-        {
-            transmittance = 1f;
-            albedoLinear = Vector3.zero;
-            return false;
-        }
+        public abstract bool IsSolid(Vector3Int cell);
 
         /// <inheritdoc/>
-        public virtual void GetCellOpticsWithoutCeiling(
-            Vector3Int cell,
-            out float transmittance,
-            out Vector3 albedoLinear
-        )
-        {
-            GetCellOptics(cell, out transmittance, out albedoLinear);
-        }
+        public abstract Vector3 GetAlbedo(Vector3Int cell);
 
         /// <summary>
         /// 地圖內容變更時由子類呼叫，觸發 MapChanged 通知訂閱者重建快取並重算。

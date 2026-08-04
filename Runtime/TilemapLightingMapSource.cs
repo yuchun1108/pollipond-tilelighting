@@ -7,27 +7,23 @@ namespace Module.TileLighting
 {
     /// <summary>
     /// 以 Tilemap 為資料來源的地圖光學屬性供應者：
-    /// 由 Ground/Wall/Ceiling 三層 Tilemap 查本元件的 tile 光學屬性表
-    /// （優先序 Ceiling > Wall > Ground），tile 變更時自動通知系統重建。
+    /// WallTop 層有 tile 的格子就是實心區（不透光、不反彈），其餘格子必定透光，
+    /// 表面顏色由 Ground 層的 tile 查本元件的 albedo 表決定；tile 變更時自動通知系統重建。
     /// 本檔是整個 package 唯一依賴 UnityEngine.Tilemaps 的執行期程式。
     /// </summary>
     public class TilemapLightingMapSource : TileLightingMapSource
     {
         /// <summary>
-        /// 單一 tile 的光學屬性。
+        /// 單一 tile 的表面顏色設定。
         /// </summary>
         [Serializable]
-        public class TileOpticsEntry
+        public class TileAlbedoEntry
         {
             [Tooltip("對應的 tile 資產")]
             public TileBase Tile;
 
-            [Tooltip("透光率：1 = 全透（地板）、0 = 不透光（牆）、中間值 = 半透光（如玻璃）")]
-            [Range(0f, 1f)]
-            public float Transmittance = 1f;
-
             [Tooltip("表面顏色，反彈光會被染成這個顏色再擴散出去")]
-            public Color Albedo = Color.gray;
+            public Color Albedo = Color.white;
         }
 
         [SerializeField]
@@ -35,18 +31,14 @@ namespace Module.TileLighting
         private Tilemap _groundTilemap;
 
         [SerializeField]
-        [Tooltip("牆壁層 Tilemap（面朝南的牆正面），查光學屬性時優先於地板層，可留空")]
-        private Tilemap _wallTilemap;
+        [Tooltip("牆頂層 Tilemap，有 tile 的格子即為實心區（完全不透光）")]
+        private Tilemap _wallTopTilemap;
 
         [SerializeField]
-        [Tooltip("天花板層 Tilemap（黑色不透光的牆頂），查光學屬性時優先序最高，可留空")]
-        private Tilemap _ceilingTilemap;
+        [Tooltip("地板 tile 的表面顏色表；沒列在表裡的 tile 一律視為白色")]
+        private List<TileAlbedoEntry> _tileEntries = new();
 
-        [SerializeField]
-        [Tooltip("tile 光學屬性表；沒列在表裡的 tile 視為全透光地板（albedo 灰）")]
-        private List<TileOpticsEntry> _tileEntries = new();
-
-        private Dictionary<TileBase, TileOpticsEntry> _lookup;
+        private Dictionary<TileBase, TileAlbedoEntry> _lookup;
         private Vector3 _defaultAlbedo;
 
         /// <inheritdoc/>
@@ -75,81 +67,48 @@ namespace Module.TileLighting
         }
 
         /// <inheritdoc/>
-        public override void GetCellOptics(
-            Vector3Int cell,
-            out float transmittance,
-            out Vector3 albedoLinear
-        )
+        // 牆頂 sprite 靠 tileAnchor 往上偏移繪製，相對預設置中（0.5）的差就是圖面位移
+        public override Vector2 SolidDisplayOffset =>
+            _wallTopTilemap == null
+                ? Vector2.zero
+                : new Vector2(
+                    _wallTopTilemap.tileAnchor.x - 0.5f,
+                    _wallTopTilemap.tileAnchor.y - 0.5f
+                );
+
+        /// <inheritdoc/>
+        public override bool IsSolid(Vector3Int cell)
         {
-            if (TryGetCeilingOptics(cell, out transmittance, out albedoLinear))
-            {
-                return;
-            }
-            GetCellOpticsWithoutCeiling(cell, out transmittance, out albedoLinear);
+            return _wallTopTilemap != null && _wallTopTilemap.GetTile(cell) != null;
         }
 
         /// <inheritdoc/>
-        public override bool TryGetCeilingOptics(
-            Vector3Int cell,
-            out float transmittance,
-            out Vector3 albedoLinear
-        )
+        public override Vector3 GetAlbedo(Vector3Int cell)
         {
-            TileBase tile = _ceilingTilemap != null ? _ceilingTilemap.GetTile(cell) : null;
-            if (tile == null)
-            {
-                transmittance = 1f;
-                albedoLinear = Vector3.zero;
-                return false;
-            }
-            LookupOptics(tile, out transmittance, out albedoLinear);
-            return true;
-        }
-
-        /// <inheritdoc/>
-        public override void GetCellOpticsWithoutCeiling(
-            Vector3Int cell,
-            out float transmittance,
-            out Vector3 albedoLinear
-        )
-        {
-            TileBase tile = _wallTilemap != null ? _wallTilemap.GetTile(cell) : null;
-            if (tile == null && _groundTilemap != null)
-            {
-                tile = _groundTilemap.GetTile(cell);
-            }
-
-            if (tile == null)
-            {
-                // 空格：光照常穿過，但沒有表面可反彈
-                transmittance = 1f;
-                albedoLinear = Vector3.zero;
-                return;
-            }
-            LookupOptics(tile, out transmittance, out albedoLinear);
+            return LookupAlbedo(_groundTilemap != null ? _groundTilemap.GetTile(cell) : null);
         }
 
         /// <summary>
-        /// 查 tile 光學屬性表；沒登記的 tile 視為全透光地板（albedo 灰）。
+        /// 查 tile 的表面顏色表；沒鋪 tile 的空格不反彈（黑），沒登記的 tile 視為白色。
         /// </summary>
-        private void LookupOptics(TileBase tile, out float transmittance, out Vector3 albedoLinear)
+        private Vector3 LookupAlbedo(TileBase tile)
         {
+            if (tile == null)
+            {
+                return Vector3.zero;
+            }
+
             if (_lookup == null)
             {
                 RebuildLookup();
             }
 
-            if (_lookup.TryGetValue(tile, out TileOpticsEntry entry))
+            if (_lookup.TryGetValue(tile, out TileAlbedoEntry entry))
             {
-                transmittance = entry.Transmittance;
                 Color albedo = entry.Albedo.linear;
-                albedoLinear = new Vector3(albedo.r, albedo.g, albedo.b);
+                return new Vector3(albedo.r, albedo.g, albedo.b);
             }
-            else
-            {
-                transmittance = 1f;
-                albedoLinear = _defaultAlbedo;
-            }
+            return _defaultAlbedo;
         }
 
         private void OnEnable()
@@ -164,28 +123,28 @@ namespace Module.TileLighting
 
         private void OnValidate()
         {
-            // Inspector 改屬性表時重建 lookup 並重算（僅 Play 中有訂閱者）
+            // Inspector 改顏色表時重建 lookup 並重算（僅 Play 中有訂閱者）
             _lookup = null;
             NotifyMapChanged();
         }
 
         private void RebuildLookup()
         {
-            _lookup = new Dictionary<TileBase, TileOpticsEntry>();
-            foreach (TileOpticsEntry entry in _tileEntries)
+            _lookup = new Dictionary<TileBase, TileAlbedoEntry>();
+            foreach (TileAlbedoEntry entry in _tileEntries)
             {
                 if (entry.Tile != null)
                 {
                     _lookup[entry.Tile] = entry;
                 }
             }
-            Color gray = Color.gray.linear;
-            _defaultAlbedo = new Vector3(gray.r, gray.g, gray.b);
+            Color white = Color.white.linear;
+            _defaultAlbedo = new Vector3(white.r, white.g, white.b);
         }
 
         private void OnTilemapTileChanged(Tilemap tilemap, Tilemap.SyncTile[] tiles)
         {
-            if (tilemap == _groundTilemap || tilemap == _wallTilemap || tilemap == _ceilingTilemap)
+            if (tilemap == _groundTilemap || tilemap == _wallTopTilemap)
             {
                 NotifyMapChanged();
             }

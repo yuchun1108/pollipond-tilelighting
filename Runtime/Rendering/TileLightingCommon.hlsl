@@ -16,9 +16,11 @@ float4 _TileLightArea;    // xy: 光照範圍左下角世界座標, zw: 1 / 範�
 float4 _TileLightAmbient; // rgb: 環境光下限（linear）
 float4 _TileLightTexSize; // xy: 貼圖像素尺寸, zw: 1 / 像素尺寸
 float _TileLightActive;   // 1 = 系統運作中（補償 shader 據此決定要不要補償）
+float _TileLightSmooth;   // 1 = 平滑漸層, 0 = 每個子格一塊實色
 
-// 取樣某世界座標的畫面乘數 saturate(ambient + 光照)，
-// UV smoothstep 重整：單次取樣把 bilinear 升級成 Hermite 內插，漸層平滑無菱形稜線。
+// 取樣某世界座標的畫面乘數 saturate(ambient + 光照)。
+// 平滑漸層開啟時做 UV smoothstep 重整：單次取樣把 bilinear 升級成 Hermite 內插，
+// 漸層平滑無菱形稜線；關閉時直接取樣（貼圖為 Point filter，子格邊界是硬邊）。
 half3 SampleTileLightFactor(float2 worldPosXY)
 {
     float2 lightUV = (worldPosXY - _TileLightArea.xy) * _TileLightArea.zw;
@@ -26,11 +28,15 @@ half3 SampleTileLightFactor(float2 worldPosXY)
     half3 light = half3(0.0, 0.0, 0.0);
     if (all(lightUV >= 0.0) && all(lightUV <= 1.0))
     {
-        float2 st = lightUV * _TileLightTexSize.xy - 0.5;
-        float2 f = frac(st);
-        f = f * f * (3.0 - 2.0 * f);
-        float2 smoothUV = (floor(st) + 0.5 + f) * _TileLightTexSize.zw;
-        light = SAMPLE_TEXTURE2D(_TileLightTex, sampler_TileLightTex, smoothUV).rgb;
+        float2 sampleUV = lightUV;
+        if (_TileLightSmooth > 0.5)
+        {
+            float2 st = lightUV * _TileLightTexSize.xy - 0.5;
+            float2 f = frac(st);
+            f = f * f * (3.0 - 2.0 * f);
+            sampleUV = (floor(st) + 0.5 + f) * _TileLightTexSize.zw;
+        }
+        light = SAMPLE_TEXTURE2D(_TileLightTex, sampler_TileLightTex, sampleUV).rgb;
     }
 
     // saturate 保證乘數 <= 1：光只會壓暗、不會過曝提亮；

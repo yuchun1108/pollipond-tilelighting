@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Module.TileLighting
 {
     /// <summary>
-    /// 光照計算範圍內每個「子格」光學屬性（透光率、albedo）的攤平快取，
+    /// 光照計算範圍內每個「子格」光學屬性（是否實心、albedo）的攤平快取，
     /// 由 ITileLightingMapSource 重建、供 LightPropagator 讀取。index = y * Width + x。
     /// 每 tile 細分成 Subdivisions × Subdivisions 個子格，提高光場解析度、
     /// 並讓牆面亮光止於牆的表面子格（不暈染到另一側）。
@@ -42,23 +42,12 @@ namespace Module.TileLighting
         public int TileHeight { get; private set; }
 
         /// <summary>
-        /// 每 tile 是否為天花板（螢幕位置，index = tileY * TileWidth + tileX），
-        /// 供 LightPropagator 做天花板顯示位移。
+        /// 每子格是否為實心區（完全不透光、不反彈）。
         /// </summary>
-        public bool[] TileCeiling { get; private set; } = Array.Empty<bool>();
+        public bool[] Solid { get; private set; } = Array.Empty<bool>();
 
         /// <summary>
-        /// 範圍內是否有任何天花板格，沒有時顯示位移整段跳過。
-        /// </summary>
-        public bool HasCeiling { get; private set; }
-
-        /// <summary>
-        /// 每子格透光率。
-        /// </summary>
-        public float[] Transmittance { get; private set; } = Array.Empty<float>();
-
-        /// <summary>
-        /// 每子格表面顏色（linear RGB），空格為黑（不反彈）。
+        /// 每子格表面顏色（linear RGB），空格與實心區為黑（不反彈）。
         /// </summary>
         public Vector3[] Albedo { get; private set; } = Array.Empty<Vector3>();
 
@@ -75,7 +64,9 @@ namespace Module.TileLighting
 
         /// <summary>
         /// 由地圖資料來源重建快取，每 tile 展開成 subdivisions × subdivisions 個子格。
-        /// 光學屬性的解讀（tile 查表、空格慣例）由 MapSource 決定。
+        /// albedo 以 tile 為單位（地板貼齊格線）；實心區逐子格判斷，並反向套用
+        /// MapSource 的 SolidDisplayOffset，讓明暗邊界對齊牆頂 sprite 實際畫出來的位置
+        /// （位移精度 = 1 / Subdivisions 格）。光學屬性的解讀由 MapSource 決定。
         /// </summary>
         public void Rebuild(ITileLightingMapSource source, BoundsInt bounds, int subdivisions)
         {
@@ -87,82 +78,61 @@ namespace Module.TileLighting
             OriginCell = new Vector3Int(bounds.xMin, bounds.yMin, 0);
 
             int count = CellCount;
-            if (Transmittance.Length < count)
+            if (Solid.Length < count)
             {
-                Transmittance = new float[count];
+                Solid = new bool[count];
                 Albedo = new Vector3[count];
                 Normal = new Vector2[count];
             }
-            int tileCount = TileWidth * TileHeight;
-            if (TileCeiling.Length < tileCount)
-            {
-                TileCeiling = new bool[tileCount];
-            }
-            HasCeiling = false;
 
-            // 細分 ≥2 時考慮 3D：天花板是高度 1 的牆頂，斜投影下繪製位置比實體方塊北移一格，
-            // 遮光要放在「北鄰有天花板」的格子（方塊 footprint）；天花板自身那格改讀
-            // 天花板層以外的屬性，讓最北天花板與北側地板重疊的格子在地面光照平面是
-            // 可通行地板（光源可存在）。細分 1 無法呈現格內漸層，維持螢幕空間遮光、
-            // 由 LightPropagator 在顯示端把天花板歸零。
-            bool shiftCeiling = Subdivisions >= 2;
-
-            for (int tileY = 0; tileY < bounds.size.y; tileY++)
+            for (int tileY = 0; tileY < TileHeight; tileY++)
             {
-                for (int tileX = 0; tileX < bounds.size.x; tileX++)
+                for (int tileX = 0; tileX < TileWidth; tileX++)
                 {
                     var cell = new Vector3Int(OriginCell.x + tileX, OriginCell.y + tileY, 0);
-                    bool ceilingHere = source.TryGetCeilingOptics(
-                        cell,
-                        out float ceilingTransmittance,
-                        out Vector3 ceilingAlbedo
-                    );
-                    TileCeiling[tileY * TileWidth + tileX] = ceilingHere;
-                    HasCeiling |= ceilingHere;
-
-                    float transmittance;
-                    Vector3 albedo;
-                    if (shiftCeiling)
-                    {
-                        if (
-                            source.TryGetCeilingOptics(
-                                cell + Vector3Int.up,
-                                out float northTransmittance,
-                                out Vector3 northAlbedo
-                            )
-                        )
-                        {
-                            transmittance = northTransmittance;
-                            albedo = northAlbedo;
-                        }
-                        else
-                        {
-                            source.GetCellOpticsWithoutCeiling(cell, out transmittance, out albedo);
-                        }
-                    }
-                    else if (ceilingHere)
-                    {
-                        transmittance = ceilingTransmittance;
-                        albedo = ceilingAlbedo;
-                    }
-                    else
-                    {
-                        source.GetCellOpticsWithoutCeiling(cell, out transmittance, out albedo);
-                    }
+                    Vector3 albedo = source.GetAlbedo(cell);
 
                     for (int subY = 0; subY < Subdivisions; subY++)
                     {
                         int rowStart = (tileY * Subdivisions + subY) * Width + tileX * Subdivisions;
                         for (int subX = 0; subX < Subdivisions; subX++)
                         {
-                            Transmittance[rowStart + subX] = transmittance;
                             Albedo[rowStart + subX] = albedo;
                         }
                     }
                 }
             }
 
+            FillSolid(source);
             RebuildNormals();
+        }
+
+        /// <summary>
+        /// 逐子格查實心區：子格中心的連續 cell 座標扣掉圖面位移後回查格線，
+        /// 等同把實心區整塊往位移方向搬。實心子格的 albedo 一併歸零（不反彈）。
+        /// </summary>
+        private void FillSolid(ITileLightingMapSource source)
+        {
+            Vector2 offset = source.SolidDisplayOffset;
+            float subSize = 1f / Subdivisions;
+            for (int y = 0; y < Height; y++)
+            {
+                float cellY = OriginCell.y + (y + 0.5f) * subSize - offset.y;
+                int solidCellY = Mathf.FloorToInt(cellY);
+                int rowStart = y * Width;
+                for (int x = 0; x < Width; x++)
+                {
+                    float cellX = OriginCell.x + (x + 0.5f) * subSize - offset.x;
+                    bool solid = source.IsSolid(
+                        new Vector3Int(Mathf.FloorToInt(cellX), solidCellY, 0)
+                    );
+                    Solid[rowStart + x] = solid;
+                    if (solid)
+                    {
+                        Albedo[rowStart + x] = Vector3.zero;
+                    }
+                }
+            }
         }
 
         /// <summary>
@@ -176,7 +146,7 @@ namespace Module.TileLighting
                 for (int x = 0; x < Width; x++)
                 {
                     int index = y * Width + x;
-                    if (LightPropagator.IsFloor(Transmittance[index]))
+                    if (!Solid[index])
                     {
                         Normal[index] = Vector2.zero;
                         continue;
@@ -184,19 +154,19 @@ namespace Module.TileLighting
 
                     float nx = 0f;
                     float ny = 0f;
-                    if (x + 1 < Width && LightPropagator.IsFloor(Transmittance[index + 1]))
+                    if (x + 1 < Width && !Solid[index + 1])
                     {
                         nx += 1f;
                     }
-                    if (x - 1 >= 0 && LightPropagator.IsFloor(Transmittance[index - 1]))
+                    if (x - 1 >= 0 && !Solid[index - 1])
                     {
                         nx -= 1f;
                     }
-                    if (y + 1 < Height && LightPropagator.IsFloor(Transmittance[index + Width]))
+                    if (y + 1 < Height && !Solid[index + Width])
                     {
                         ny += 1f;
                     }
-                    if (y - 1 >= 0 && LightPropagator.IsFloor(Transmittance[index - Width]))
+                    if (y - 1 >= 0 && !Solid[index - Width])
                     {
                         ny -= 1f;
                     }

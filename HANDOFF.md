@@ -22,9 +22,9 @@ Core Keeper 風格的 2D tile 光照：光從光源在格子間 BFS 泛洪擴散
 | `TileLightingSettings.cs` | ScriptableObject：環境光、反彈、解析度與傳播參數（無 Tilemap 相依） |
 | `ITileLightingMapSource.cs` | 地圖資料來源 interface：座標轉換 + 每格光學屬性 + MapChanged event，核心與 Tilemap 解耦的接縫 |
 | `TileLightingMapSource.cs` | interface 的 MonoBehaviour 基底，供場景元件型來源繼承 |
-| `TilemapLightingMapSource.cs` | Tilemap 實作：三層查表（Ceiling > Wall > Ground）＋ tile 光學屬性表，tile 變更自動通知；唯一依賴 UnityEngine.Tilemaps 的執行期程式 |
-| `ScriptedLightingMapSource.cs` | 純程式實作：`SetCell` 寫入每格透光率 / albedo，接自製地圖資料用 |
-| `LightingGrid.cs` | 從 MapSource 建每子格透光率 / albedo / 牆面法線快取 |
+| `TilemapLightingMapSource.cs` | Tilemap 實作：WallTop 層有 tile = 實心區，Ground 層查 albedo 表，tile 變更自動通知；唯一依賴 UnityEngine.Tilemaps 的執行期程式 |
+| `ScriptedLightingMapSource.cs` | 純程式實作：`SetCell` 寫入每格是否實心 / albedo，接自製地圖資料用 |
+| `LightingGrid.cs` | 從 MapSource 建每子格 solid / albedo / 牆面法線快取 |
 | `LightPropagator.cs` | 純 C# 演算法：BFS 泛洪 + N 輪反彈，不碰場景物件 |
 | `Rendering/TileLightingRenderFeature.cs` | RenderGraph 全螢幕 pass，注入 2D Renderer |
 | `Rendering/TileLightingComposite.shader` | 乘法壓暗（Blend DstColor Zero）+ 平滑取樣 |
@@ -40,14 +40,16 @@ Core Keeper 風格的 2D tile 光照：光從光源在格子間 BFS 泛洪擴散
 
 - cell 座標空間：cell (i, j) 的中心是 (i + 0.5, j + 0.5)；`WorldToCellContinuous`
   不支援 Tilemap cell gap。
-- 空格（沒鋪 tile / 沒 SetCell）：透光率 1、albedo 黑（光可通過但不反彈）。
-- Tilemap 來源中沒登記在 Tile Entries（`TilemapLightingMapSource` 上）的 tile：全透光、albedo 灰。
-- 地板 / 牆判斷統一走 `LightPropagator.IsFloor`（透光率 ≥ 0.5 為地板，恰等於閾值歸地板）。
-- 地圖結構慣例：牆正面（Wall 層）的上面一定要有天花板（Ceiling 層）。
-  牆面「直向補滿」依賴此慣例——手動畫「面朝南 1 格厚牆、北側直接是地板」會漏光。
-- 天花板投影慣例（Subdivisions ≥ 2）：天花板是高度 1 的牆頂，斜投影下繪製位置比
-  實體方塊（footprint）北移一格。遮光放在「北鄰有天花板」的格子，天花板螢幕格
-  顯示的光照複製 footprint 的值（見決策 8）。
+- **實心區判斷**：WallTop 層有 tile = 實心（完全不透光、不反彈），沒有 = 透光。
+  沒有半透光的中間狀態，格子只有 solid / 非 solid 兩種（見決策 8）。
+- 空格（Ground 沒鋪 tile / 沒 SetCell）：透光、albedo 黑（光可通過但不反彈）。
+- 沒登記在 Tile Entries（`TilemapLightingMapSource` 上）的地板 tile：albedo 白。
+- 牆面（WallFace 層）光照不讀，純顯示用。牆面的受光來自實心區最南那列：
+  南面表面子格受光後由 `FillWallFaces` 往上補滿一格 tile 的高度。
+- **實心區圖面位移**：`ITileLightingMapSource.SolidDisplayOffset`（cell 單位）。
+  `TilemapLightingMapSource` 直接由 `WallTop` 的 `tileAnchor − 0.5` 推出，
+  不需另外設定；`LightingGrid.FillSolid` 逐子格反向套用此位移查格線，
+  位移精度 = 1 / Subdivisions 格（見決策 10）。
 
 ## 設計決策紀錄
 
@@ -56,7 +58,7 @@ Core Keeper 風格的 2D tile 光照：光從光源在格子間 BFS 泛洪擴散
 核心演算法（`LightPropagator`）本來就是純資料運算；Tilemap 依賴只存在於
 「重建光學屬性快取」與「世界↔cell 座標轉換」兩處，抽成 `ITileLightingMapSource`
 interface 後徹底解耦。`LightingGrid.Rebuild` 只吃 interface；`TileLightingSystem`
-的座標轉換轉發給 MapSource。tile 光學屬性表放在 `TilemapLightingMapSource` 上
+的座標轉換轉發給 MapSource。tile albedo 表放在 `TilemapLightingMapSource` 上
 （不在核心 Settings），所以核心程式碼與 Settings 資產完全不碰 UnityEngine.Tilemaps。
 
 接自製地圖資料的三條路：場景元件用 `ScriptedLightingMapSource`（Dictionary 存格子，
@@ -141,35 +143,29 @@ Immunity 預設 1（發光體專用）；複製版預設 0（= URP 原版行為�
 - 歷史：`Assets/Scenes/SampleScene/Global Volume Profile.asset` 是更早嘗試留下的
   孤兒 profile（場景中無 Volume 引用、Bloom intensity 0），可刪。
 
-### 8. 天花板 3D 投影：遮光下移一格 + 顯示北移一格
+### 8. 實心區二元化：WallTop 決定遮光，拿掉透光率
 
-天花板 tile 畫在螢幕 (x, y) 時，它代表的實體方塊 footprint 其實在 (x, y−1)
-（高度 1 的牆頂，斜投影往北位移一格）。若直接把天花板螢幕格當遮光格會有兩個問題：
-最北列天花板與北側房間最南列地板重疊的格子被誤判為牆（光源放在那裡整個失效）、
-以及天花板上的漏光位置比 3D 正確位置南偏一格。
+原本每格帶一個 0~1 的透光率、以 0.5 為門檻分地板 / 牆，並額外處理「天花板是
+高度 1 的牆頂、斜投影下繪製位置比實體方塊北移一格」——遮光下移一格、顯示北移一格。
+這套投影假設「牆頂畫在 footprint 北邊一格」，與本專案的畫法（WallTop 畫在牆格
+本身、只用 `tileAnchor.y` 做次格視覺位移）不合，所以整段位移邏輯連同透光率一起移除：
 
-Subdivisions ≥ 2 時的做法（`LightingGrid.Rebuild` + `LightPropagator.ProjectCeilingDisplay`）：
+- **實心區 = WallTop 層有 tile**，直接對應，不做任何格位位移。實心必定不透光、
+  不反彈；非實心必定透光。中間值（玻璃、柵欄）目前不支援。
+- `LightingGrid.Transmittance`（`float[]`）換成 `Solid`（`bool[]`），
+  `LightPropagator.IsFloor` / `FloorTransmittance` 一併刪除，所有判斷改讀 `Solid`。
+  泛洪的衰減不再乘出發格透光率，改成「實心格只進不出」（光源自己那格例外），
+  數學上等同原本透光率只有 0 / 1 的情形。
+- `ProjectCeilingDisplay`（顯示北移 + 牆面格北 rim 清除）整個刪除；
+  `FillWallFaces` 保留且不再依賴前者，只補滿實心區最南那格（南鄰非實心的 tile）。
+- MapSource 介面的 `TryGetCeilingOptics` / `GetCellOpticsWithoutCeiling` 刪除，
+  當時收斂成單一 `GetCellOptics`（後來又因圖面位移拆成 `IsSolid` / `GetAlbedo`，見決策 10）。
+- `TilemapLightingMapSource` 從三層 Tilemap 減為兩層（Ground / WallTop）；
+  WallFace 層純顯示、光照不讀。Tile Entries 只剩 Tile + Albedo（預設白）。
 
-- **遮光下移**：地面光照平面的遮光判定改為「北鄰一格有天花板 → 本格用該天花板的
-  光學屬性（= footprint 遮光）」，否則查天花板層以外（Wall > Ground）。
-  重疊格因此是可通行地板，光源在那裡正常發光、反彈。
-- **顯示北移**：光照（含反彈）算完後，天花板螢幕格的貼圖值改複製 footprint
-  （南邊一格）的原始值——由北往南迭代，footprint 自己也是天花板時才不會先被覆寫。
-  南房間打亮牆面時天花板南緣出現漏光、北房間的光在天花板北緣漏光，位置都比
-  地面圖樣北移一格。
-- **牆面格北 rim 清除**：1 格厚牆的 footprint 螢幕格是牆面（非天花板）不會被覆寫，
-  北面 rim 已搬到上方天花板顯示，需清掉牆面 tile 頂端子格列避免背光亮線；
-  隨後 `FillWallFaces` 會用南面值補滿（順序：ProjectCeilingDisplay → FillWallFaces）。
-
-Subdivisions = 1 是降級模式：格內沒有子格可表現漸層，維持舊的螢幕空間遮光
-（天花板自身遮光），顯示端把天花板格歸零（不受光）；漏光靠貼圖平滑取樣在
-天花板格內形成半格漸層，不會再把光帶過天花板另一側。代價是重疊格的光源
-在細分 1 下仍不正確（僅顯示端勉強可用），預設細分 2 不受影響。
-
-MapSource 介面為此加了 `TryGetCeilingOptics`（天花板層查詢）與
-`GetCellOpticsWithoutCeiling`（Wall > Ground），皆有預設實作
-（無天花板概念的來源行為不變）；`ScriptedLightingMapSource` 尚未支援天花板概念，
-需要時要加對應的 ceiling 寫入 API。
+若之後真要半透光材質，回到 `float[]` 是可行的，但要一併想清楚它與「牆面法線 /
+斜角漏光 / 反彈種子」這幾個二元判斷的關係——原本 0.5 門檻造成的「0.6 是暗地板、
+0.4 是漏光牆」不直覺，是這次拿掉的主因之一。
 
 ### 9. 曾評估未走的大方向：整合 URP 2D 光照
 
@@ -178,6 +174,49 @@ MapSource 介面為此加了 `TryGetCeilingOptics`（天花板層查詢）與
 Global Light 2D 降為 ambient：Sprite-Lit 自動受光、Sprite-Unlit / 粒子天生不受光
 = 黑暗中發光，所有補償 shader 都可刪。光照計算核心不用動，重寫的是渲染整合層；
 需驗證 Light2D blend style 與貼圖更新流程。目前規模用預除補償已足夠，先不做。
+
+### 10. 實心區圖面位移：逐子格查格線，而非事後搬貼圖
+
+牆頂 sprite 用 `tileAnchor` 往上偏移繪製（專案是 `y = 1.12`，相對預設 0.5 = 上偏
+0.62 格），光照貼圖卻貼齊格線，明暗邊界會比看到的牆低 0.62 格。
+
+做法是在**建 grid 時**處理，不在渲染端補償：`LightingGrid.FillSolid` 逐子格算出
+子格中心的連續 cell 座標、扣掉 `SolidDisplayOffset` 後 floor 回格線去查 `IsSolid`，
+等同把實心區整塊往位移方向搬。好處是遮蔽、法線、反彈全部一致地建立在搬移後的
+形狀上，不會出現「光算在 A、畫在 B」的錯位；位移量自動由 `tileAnchor` 推出，
+美術之後調整不用改程式。
+
+代價：位移解析度受限於 Subdivisions（1 / n 格，預設 2 = 0.5 格，設 4 = 0.25 格），
+0.62 這種值會被量化。另外實心區不再貼齊 tile 格線，所以 `FillWallFaces` 改成
+逐列掃描找南面（原本只掃 tile 底端列），成本從 tileHeight × width 變成
+height × width；`LightingGrid.Rebuild` 的 `IsSolid` 查詢也從 tile 數變成子格數
+（×Subdivisions²），大地圖畫牆的卡頓會更明顯，見「未來優化路線」。
+
+albedo 仍以 tile 為單位查（地板貼齊格線，沒有位移），實心子格的 albedo 歸零。
+
+### 11. 牆頂受光與高度投影
+
+`LightPropagator.ProjectWallTop`（在 `FillWallFaces` 之後、Compute 的最後一步）：
+
+- `TileLightingSettings.LitWallTop`（預設**關**）：關閉時所有實心子格歸零，
+  牆頂一律全黑；`FillWallFaces` 也整段跳過（反正會被歸零）。
+- 開啟時，實心子格的光照改讀南邊 `round(WallTopHeight × Subdivisions)` 個子格的值，
+  等於把牆頂的受光採樣點放到它在地板平面的落點。緊鄰非實心區的那圈牆頂讀到亮的
+  地面所以被照亮，牆內部讀到的還是牆、維持黑——「只有外側亮」是這個投影的自然結果，
+  不是另外做的邊緣偵測。由北往南掃，來源列才不會先被自己的投影覆寫。
+
+`WallTopHeight`（預設 0.62）與決策 10 的 `SolidDisplayOffset` 數值上是同一件事
+（都是牆頂相對地板的高度），但用途不同、來源也不同：`SolidDisplayOffset` 由
+`tileAnchor` 自動推出、負責讓明暗邊界對齊 sprite；`WallTopHeight` 是 Settings 上的
+美術參數、負責受光的空間感。刻意不合併，兩者可以分開調。
+
+### 12. 亮暗漸層開關
+
+`TileLightingSettings.SmoothGradient`（預設**關**）：關閉時光照貼圖用
+`FilterMode.Point`、shader 直接取樣，每個子格是一塊實色、看得到光照網格；
+開啟時回到 bilinear + `TileLightingCommon.hlsl` 的 UV smoothstep 重整（Hermite）。
+shader 端靠全域 `_TileLightSmooth` 分支，composite 與所有補償 shader 共用同一函式，
+預除補償照樣精確抵銷。
 
 ## 已知限制
 

@@ -16,6 +16,7 @@ namespace Module.TileLighting
         private static readonly int TileLightAmbientId = Shader.PropertyToID("_TileLightAmbient");
         private static readonly int TileLightTexSizeId = Shader.PropertyToID("_TileLightTexSize");
         private static readonly int TileLightActiveId = Shader.PropertyToID("_TileLightActive");
+        private static readonly int TileLightSmoothId = Shader.PropertyToID("_TileLightSmooth");
 
         private static readonly ProfilerMarker s_rebuildMarker = new("TileLighting.RebuildGrid");
         private static readonly ProfilerMarker s_propagateMarker = new("TileLighting.Propagate");
@@ -35,8 +36,12 @@ namespace Module.TileLighting
         private TileLightingSettings _settings;
 
         [SerializeField]
-        [Tooltip("光照計算範圍（cell 座標），要蓋住整張地圖")]
-        private BoundsInt _lightingBounds = new(0, 0, 0, 100, 100, 1);
+        [Tooltip("光照計算範圍的中心（cell 座標）")]
+        private Vector2Int _lightingCenter;
+
+        [SerializeField]
+        [Tooltip("光照計算範圍的尺寸（cell），要蓋住整張地圖")]
+        private Vector2Int _lightingSize = new(100, 100);
 
         [SerializeField]
         [Tooltip("在畫面左上角顯示各階段耗時與重算頻率（效能除錯用）")]
@@ -55,6 +60,19 @@ namespace Module.TileLighting
         private Texture2D _lightTexture;
         private bool _lightDirty;
         private bool _gridDirty;
+
+        /// <summary>
+        /// 光照計算範圍（cell 座標），由 _lightingCenter 往兩側各展開一半的 _lightingSize。
+        /// </summary>
+        private BoundsInt LightingBounds =>
+            new(
+                _lightingCenter.x - _lightingSize.x / 2,
+                _lightingCenter.y - _lightingSize.y / 2,
+                0,
+                _lightingSize.x,
+                _lightingSize.y,
+                1
+            );
 
         /// <summary>
         /// 場景單例。
@@ -260,7 +278,7 @@ namespace Module.TileLighting
                 {
                     _stopwatch.Restart();
                     AllocateBuffers();
-                    _grid.Rebuild(_activeMapSource, _lightingBounds, Subdivisions);
+                    _grid.Rebuild(_activeMapSource, LightingBounds, Subdivisions);
                     _stopwatch.Stop();
                     LastRebuildMilliseconds = _stopwatch.Elapsed.TotalMilliseconds;
                 }
@@ -299,7 +317,7 @@ namespace Module.TileLighting
                     + $"TileLighting  重算 {_recomputesLastSecond} 次/秒（靜止時應為 0）\n"
                     + $"Propagate {LastComputeMilliseconds:F2} ms | Upload {LastUploadMilliseconds:F2} ms | "
                     + $"Rebuild {LastRebuildMilliseconds:F2} ms\n"
-                    + $"範圍 {_lightingBounds.size.x}x{_lightingBounds.size.y}，光源 {_sources.Count} 個"
+                    + $"範圍 {_lightingSize.x}x{_lightingSize.y}，光源 {_sources.Count} 個"
             );
         }
 
@@ -343,14 +361,17 @@ namespace Module.TileLighting
         /// </summary>
         private void AllocateBuffers()
         {
-            int width = _lightingBounds.size.x * Subdivisions;
-            int height = _lightingBounds.size.y * Subdivisions;
+            int width = _lightingSize.x * Subdivisions;
+            int height = _lightingSize.y * Subdivisions;
+            // 平滑漸層靠 bilinear + shader 端 Hermite；關閉時用 Point 讓每個子格是硬邊實色
+            FilterMode filter = _settings.SmoothGradient ? FilterMode.Bilinear : FilterMode.Point;
             if (
                 _lightTexture != null
                 && _lightTexture.width == width
                 && _lightTexture.height == height
             )
             {
+                _lightTexture.filterMode = filter;
                 return;
             }
 
@@ -363,7 +384,7 @@ namespace Module.TileLighting
             _lightTexture = new Texture2D(width, height, TextureFormat.RGBAHalf, false, true)
             {
                 name = "TileLightTexture",
-                filterMode = FilterMode.Bilinear,
+                filterMode = filter,
                 wrapMode = TextureWrapMode.Clamp,
             };
             _lightBuffer = new Vector3[width * height];
@@ -412,15 +433,16 @@ namespace Module.TileLighting
         /// </summary>
         private void UploadShaderGlobals()
         {
-            int width = _lightingBounds.size.x * Subdivisions;
-            int height = _lightingBounds.size.y * Subdivisions;
+            int width = _lightingSize.x * Subdivisions;
+            int height = _lightingSize.y * Subdivisions;
+            BoundsInt bounds = LightingBounds;
             Vector3 worldMin = _activeMapSource.CellToWorld(
-                new Vector3Int(_lightingBounds.xMin, _lightingBounds.yMin, 0)
+                new Vector3Int(bounds.xMin, bounds.yMin, 0)
             );
             Vector2 cellSize = _activeMapSource.CellSize;
             // 世界尺寸以 tile 數計（width/height 是貼圖像素數 = tile 數 × 細分數）
-            float worldWidth = cellSize.x * _lightingBounds.size.x;
-            float worldHeight = cellSize.y * _lightingBounds.size.y;
+            float worldWidth = cellSize.x * _lightingSize.x;
+            float worldHeight = cellSize.y * _lightingSize.y;
 
             Shader.SetGlobalTexture(TileLightTexId, _lightTexture);
             Shader.SetGlobalVector(
@@ -436,6 +458,7 @@ namespace Module.TileLighting
                 TileLightTexSizeId,
                 new Vector4(width, height, 1f / width, 1f / height)
             );
+            Shader.SetGlobalFloat(TileLightSmoothId, _settings.SmoothGradient ? 1f : 0f);
             // 自發光補償 shader 用：系統運作中才做預除補償
             Shader.SetGlobalFloat(TileLightActiveId, 1f);
         }
