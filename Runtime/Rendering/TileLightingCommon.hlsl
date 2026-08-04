@@ -17,6 +17,7 @@ float4 _TileLightAmbient; // rgb: 環境光下限（linear）
 float4 _TileLightTexSize; // xy: 貼圖像素尺寸, zw: 1 / 像素尺寸
 float _TileLightActive;   // 1 = 系統運作中（補償 shader 據此決定要不要補償）
 float _TileLightSmooth;   // 1 = 平滑漸層, 0 = 每個子格一塊實色
+float4 _TileLightWallTop; // x: 牆頂取樣的世界座標 Y 位移, y: 1 = 牆頂受光
 
 // 取樣某世界座標的畫面乘數 saturate(ambient + 光照)。
 // 平滑漸層開啟時做 UV smoothstep 重整：單次取樣把 bilinear 升級成 Hermite 內插，
@@ -42,6 +43,18 @@ half3 SampleTileLightFactor(float2 worldPosXY)
     // saturate 保證乘數 <= 1：光只會壓暗、不會過曝提亮；
     // 下限保證乘數 > 0：composite 與補償 shader 用同一下限，除法才能精確抵銷乘法
     return clamp(_TileLightAmbient.rgb + light, TILE_LIGHT_MIN_FACTOR, 1.0);
+}
+
+// 牆頂的畫面乘數：牆頂是抬高的表面，讀它在地板平面的落點（南邊 _TileLightWallTop.x）
+// 的光照。位移在取樣時做，精度連續、不受子格解析度限制。
+// 牆頂受光關閉時只剩環境光（光照不到）。
+half3 SampleTileLightWallTopFactor(float2 worldPosXY)
+{
+    if (_TileLightWallTop.y < 0.5)
+    {
+        return clamp(_TileLightAmbient.rgb, TILE_LIGHT_MIN_FACTOR, 1.0);
+    }
+    return SampleTileLightFactor(float2(worldPosXY.x, worldPosXY.y - _TileLightWallTop.x));
 }
 
 #endif

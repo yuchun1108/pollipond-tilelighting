@@ -192,69 +192,13 @@ namespace Module.TileLighting
                 }
             }
 
-            if (settings.LitWallTop)
-            {
-                FillWallFaces(grid, result);
-            }
-            ProjectWallTop(grid, settings, result);
-        }
-
-        /// <summary>
-        /// 牆頂受光投影：實心子格的光照改讀南邊 WallTopHeight 格的地面值，
-        /// 模擬光要從地板爬上牆頂的空間感——只有緊鄰非實心區的那圈牆頂讀得到
-        /// 亮的地面，內部的牆頂讀到的一樣是牆、維持黑。
-        /// 關閉 LitWallTop 時實心子格一律歸零（所有牆頂全黑）。
-        /// </summary>
-        private static void ProjectWallTop(
-            LightingGrid grid,
-            TileLightingSettings settings,
-            Vector3[] result
-        )
-        {
-            bool[] solid = grid.Solid;
-            int width = grid.Width;
-            int height = grid.Height;
-
-            if (!settings.LitWallTop)
-            {
-                int count = grid.CellCount;
-                for (int i = 0; i < count; i++)
-                {
-                    if (solid[i])
-                    {
-                        result[i] = Vector3.zero;
-                    }
-                }
-                return;
-            }
-
-            int shift = Mathf.RoundToInt(settings.WallTopHeight * grid.Subdivisions);
-            if (shift <= 0)
-            {
-                return;
-            }
-
-            // 由北往南掃，來源列（南邊 shift 格）才不會先被自己的投影覆寫
-            for (int y = height - 1; y >= 0; y--)
-            {
-                int rowStart = y * width;
-                for (int x = 0; x < width; x++)
-                {
-                    int index = rowStart + x;
-                    if (!solid[index])
-                    {
-                        continue;
-                    }
-                    result[index] = y >= shift ? result[index - shift * width] : Vector3.zero;
-                }
-            }
+            FillWallFaces(grid, result);
         }
 
         /// <summary>
         /// 牆面直向補滿：面朝南的牆表面子格（南鄰透光）把光值往上複製一格 tile 的高度，
         /// 讓牆立面上下均勻受光（3D 想像：燈高 0.5 時，高度 1 的立面照度近乎均勻）。
-        /// 只有實心區最南那列會被補滿，北邊的實心格沒有可見立面、維持不受光。
-        /// 表面列不假設對齊 tile 格線（實心區可能有圖面位移），逐列掃描找南面。
+        /// 只有實心區最南那格會被補滿，北邊的實心格沒有可見立面、維持不受光。
         /// </summary>
         private static void FillWallFaces(LightingGrid grid, Vector3[] result)
         {
@@ -267,8 +211,9 @@ namespace Module.TileLighting
             int width = grid.Width;
             int height = grid.Height;
             bool[] solid = grid.Solid;
-            for (int y = 1; y < height; y++)
+            for (int y = sub; y < height; y += sub)
             {
+                // 表面子格必在 tile 底端子格列，只掃這些列
                 for (int x = 0; x < width; x++)
                 {
                     int index = y * width + x;

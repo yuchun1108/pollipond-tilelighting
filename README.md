@@ -25,10 +25,11 @@ Core Keeper 風格的 2D tile 光照：光在格子間泛洪擴散、逐格衰�
 非實心區一律透光，沒有半透光的中間狀態。牆面（WallFace）層純粹是顯示用，
 光照不讀它——牆面的受光是實心區最南那格算出來的，見「牆面直射加亮」。
 
-**牆頂圖面位移**：WallTop Tilemap 的 `tileAnchor` 若不是預設的 0.5（例如專案的
-`y = 1.12`，等於整體往上偏 0.62 格），明暗邊界會自動跟著偏同樣的量，
-不必手動補償。位移精度是 1 / Texture Subdivisions 格，所以偏移量細的話
-Subdivisions 要拉高（4 = 0.25 格）。
+**牆頂是抬高的表面**：光照平面就是地板平面，grid 貼齊格線。牆頂 sprite 通常靠
+`tileAnchor` 畫在抬高的位置（專案是 `y = 1.12`，等於上偏 0.62 格），它要吃的是
+自己 footprint 的光——這件事由專屬 shader 在取樣時處理，所以 **WallTop Tilemap 的
+材質必須設成 `TileLighting/WallTop`**，並把 Settings 的 **Wall Top Height** 設成
+同樣的位移量（本專案 0.62）。取樣位移是連續的，任何數值都精確對齊。
 
 ## 想做什麼，去哪裡改
 
@@ -42,8 +43,8 @@ Subdivisions 要拉高（4 = 0.25 格）。
 | **光照解析度** | Settings 的 **Texture Subdivisions**（每 tile 細分數 1~4，預設 2）：越高格子越細、光源移動越平滑，成本 ×n² |
 | **亮暗漸層 / 硬邊格子** | Settings 的 **Smooth Gradient**（預設關）：關 = 每個子格一塊實色、看得到光照網格；開 = Hermite 內插平滑過渡 |
 | **牆面直射加亮** | Settings 的 **Wall Direct Boost**（0~2，預設 0.8）：被直接照射的牆面加亮。0 = 關閉 |
-| **牆頂受光** | Settings 的 **Lit Wall Top**（預設關）：關 = 所有牆頂全黑；開 = 緊鄰非實心區的那圈牆頂受光 |
-| **牆頂高度** | Settings 的 **Wall Top Height**（格，預設 0.62）：牆頂讀南邊這個距離的地面光照，模擬地板到牆頂的空間感。需開啟 Lit Wall Top |
+| **牆頂受光** | Settings 的 **Lit Wall Top**（預設關）：關 = 所有牆頂全黑；開 = 緊鄰非實心區的那圈牆頂受光。牆頂 Tilemap 的材質要用 `TileLighting/WallTop` 才有作用 |
+| **牆頂高度** | Settings 的 **Wall Top Height**（格，預設 0.62）：牆頂讀南邊這個距離的地面光照，模擬地板到牆頂的空間感。填 WallTop Tilemap `tileAnchor.y − 0.5` 的值 |
 | **換地圖 / 擴大範圍** | `TilemapLightingMapSource` 上換 Tilemap 引用、`TileLightingSystem` 調 **Lighting Center / Lighting Size**（要蓋住整張地圖） |
 | **不用 Tilemap、接自製地圖資料** | 場景放 `ScriptedLightingMapSource`，指給 `TileLightingSystem` 的 **Map Source**，程式用 `SetCell(cell, solid, albedo)` 寫入實心區與地板；純 C# 資料層可實作 `ITileLightingMapSource` 後用 `SetMapSource` 注入 |
 | **手動掛 RenderFeature** | 選 `Assets/Settings/Renderer2D.asset` → Add Renderer Feature → Tile Lighting Render Feature，Shader 欄指定 `TileLightingComposite` |
@@ -64,6 +65,7 @@ Ground 層是空格（沒鋪 tile）則不反彈。
 | 粒子特效 | `TileLighting/Particles/Unlit` |
 | Mesh / Quad / Trail / Line | `TileLighting/Unlit` |
 | 發光體 sprite（要 HDR 顏色） | `TileLighting/Sprite-Glow`（Immunity 預設 1，Tint 是 HDR 色） |
+| 牆頂 Tilemap | `TileLighting/WallTop`（沒有 Immunity，改吃 footprint 的光） |
 
 **HDR 泛光**：把材質的 HDR 顏色亮度拉 > 1（`Sprite-Glow` 的 **Tint**、
 `Particles/Unlit` 的 **_EmissionColor**），配合場景 Global Volume 的 Bloom

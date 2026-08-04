@@ -67,16 +67,6 @@ namespace Module.TileLighting
         }
 
         /// <inheritdoc/>
-        // 牆頂 sprite 靠 tileAnchor 往上偏移繪製，相對預設置中（0.5）的差就是圖面位移
-        public override Vector2 SolidDisplayOffset =>
-            _wallTopTilemap == null
-                ? Vector2.zero
-                : new Vector2(
-                    _wallTopTilemap.tileAnchor.x - 0.5f,
-                    _wallTopTilemap.tileAnchor.y - 0.5f
-                );
-
-        /// <inheritdoc/>
         public override bool IsSolid(Vector3Int cell)
         {
             return _wallTopTilemap != null && _wallTopTilemap.GetTile(cell) != null;

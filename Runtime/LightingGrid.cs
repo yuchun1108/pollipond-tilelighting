@@ -64,9 +64,9 @@ namespace Module.TileLighting
 
         /// <summary>
         /// 由地圖資料來源重建快取，每 tile 展開成 subdivisions × subdivisions 個子格。
-        /// albedo 以 tile 為單位（地板貼齊格線）；實心區逐子格判斷，並反向套用
-        /// MapSource 的 SolidDisplayOffset，讓明暗邊界對齊牆頂 sprite 實際畫出來的位置
-        /// （位移精度 = 1 / Subdivisions 格）。光學屬性的解讀由 MapSource 決定。
+        /// 光照平面就是地板平面，實心區貼齊格線；牆頂 sprite 的抬高位移由
+        /// TileLighting/WallTop shader 在取樣時處理，不烘進這裡。
+        /// 光學屬性的解讀（實心區判斷、空格慣例）由 MapSource 決定。
         /// </summary>
         public void Rebuild(ITileLightingMapSource source, BoundsInt bounds, int subdivisions)
         {
@@ -90,49 +90,23 @@ namespace Module.TileLighting
                 for (int tileX = 0; tileX < TileWidth; tileX++)
                 {
                     var cell = new Vector3Int(OriginCell.x + tileX, OriginCell.y + tileY, 0);
-                    Vector3 albedo = source.GetAlbedo(cell);
+                    bool solid = source.IsSolid(cell);
+                    // 實心區不反彈
+                    Vector3 albedo = solid ? Vector3.zero : source.GetAlbedo(cell);
 
                     for (int subY = 0; subY < Subdivisions; subY++)
                     {
                         int rowStart = (tileY * Subdivisions + subY) * Width + tileX * Subdivisions;
                         for (int subX = 0; subX < Subdivisions; subX++)
                         {
+                            Solid[rowStart + subX] = solid;
                             Albedo[rowStart + subX] = albedo;
                         }
                     }
                 }
             }
 
-            FillSolid(source);
             RebuildNormals();
-        }
-
-        /// <summary>
-        /// 逐子格查實心區：子格中心的連續 cell 座標扣掉圖面位移後回查格線，
-        /// 等同把實心區整塊往位移方向搬。實心子格的 albedo 一併歸零（不反彈）。
-        /// </summary>
-        private void FillSolid(ITileLightingMapSource source)
-        {
-            Vector2 offset = source.SolidDisplayOffset;
-            float subSize = 1f / Subdivisions;
-            for (int y = 0; y < Height; y++)
-            {
-                float cellY = OriginCell.y + (y + 0.5f) * subSize - offset.y;
-                int solidCellY = Mathf.FloorToInt(cellY);
-                int rowStart = y * Width;
-                for (int x = 0; x < Width; x++)
-                {
-                    float cellX = OriginCell.x + (x + 0.5f) * subSize - offset.x;
-                    bool solid = source.IsSolid(
-                        new Vector3Int(Mathf.FloorToInt(cellX), solidCellY, 0)
-                    );
-                    Solid[rowStart + x] = solid;
-                    if (solid)
-                    {
-                        Albedo[rowStart + x] = Vector3.zero;
-                    }
-                }
-            }
         }
 
         /// <summary>

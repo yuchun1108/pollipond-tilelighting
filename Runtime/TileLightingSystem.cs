@@ -17,6 +17,7 @@ namespace Module.TileLighting
         private static readonly int TileLightTexSizeId = Shader.PropertyToID("_TileLightTexSize");
         private static readonly int TileLightActiveId = Shader.PropertyToID("_TileLightActive");
         private static readonly int TileLightSmoothId = Shader.PropertyToID("_TileLightSmooth");
+        private static readonly int TileLightWallTopId = Shader.PropertyToID("_TileLightWallTop");
 
         private static readonly ProfilerMarker s_rebuildMarker = new("TileLighting.RebuildGrid");
         private static readonly ProfilerMarker s_propagateMarker = new("TileLighting.Propagate");
@@ -459,6 +460,16 @@ namespace Module.TileLighting
                 new Vector4(width, height, 1f / width, 1f / height)
             );
             Shader.SetGlobalFloat(TileLightSmoothId, _settings.SmoothGradient ? 1f : 0f);
+            // 牆頂 shader 用：footprint 的世界座標 Y 位移（牆頂高度 × 格高）與受光開關
+            Shader.SetGlobalVector(
+                TileLightWallTopId,
+                new Vector4(
+                    _settings.WallTopHeight * cellSize.y,
+                    _settings.LitWallTop ? 1f : 0f,
+                    0f,
+                    0f
+                )
+            );
             // 自發光補償 shader 用：系統運作中才做預除補償
             Shader.SetGlobalFloat(TileLightActiveId, 1f);
         }

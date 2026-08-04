@@ -30,6 +30,7 @@ Core Keeper 風格的 2D tile 光照：光從光源在格子間 BFS 泛洪擴散
 | `Rendering/TileLightingComposite.shader` | 乘法壓暗（Blend DstColor Zero）+ 平滑取樣 |
 | `Rendering/TileLightingCommon.hlsl` | 共用取樣函式與 `TILE_LIGHT_MIN_FACTOR`，composite 與所有補償 shader 必須同一套 |
 | `Rendering/TileLightingSpriteGlow.shader` | 發光體 sprite：預除補償 + HDR Tint + Immunity（預設 1） |
+| `Rendering/TileLightingWallTop.shader` | 牆頂 Tilemap 專用：改讀 footprint（南邊 WallTopHeight 格）的光照，位移在取樣端做（決策 10） |
 | `Rendering/TileLightingSpriteUnlit.shader` | URP `2D/Sprite-Unlit-Default` 複製版 + Immunity（預設 0） |
 | `Rendering/TileLightingParticlesUnlit.shader`（+ ForwardPass / Input hlsl） | URP `Particles/Unlit` 複製版 + Immunity |
 | `Rendering/TileLightingUnlit.shader`（+ ForwardPass / Input hlsl） | URP `Unlit` 複製版 + Immunity |
@@ -46,10 +47,8 @@ Core Keeper 風格的 2D tile 光照：光從光源在格子間 BFS 泛洪擴散
 - 沒登記在 Tile Entries（`TilemapLightingMapSource` 上）的地板 tile：albedo 白。
 - 牆面（WallFace 層）光照不讀，純顯示用。牆面的受光來自實心區最南那列：
   南面表面子格受光後由 `FillWallFaces` 往上補滿一格 tile 的高度。
-- **實心區圖面位移**：`ITileLightingMapSource.SolidDisplayOffset`（cell 單位）。
-  `TilemapLightingMapSource` 直接由 `WallTop` 的 `tileAnchor − 0.5` 推出，
-  不需另外設定；`LightingGrid.FillSolid` 逐子格反向套用此位移查格線，
-  位移精度 = 1 / Subdivisions 格（見決策 10）。
+- **光照平面 = 地板平面**：grid 貼齊格線、不做任何位移。牆頂被畫在抬高的位置，
+  這件事由 `TileLighting/WallTop` shader 在取樣時處理（見決策 10）。
 
 ## 設計決策紀錄
 
@@ -159,7 +158,7 @@ Immunity 預設 1（發光體專用）；複製版預設 0（= URP 原版行為�
 - `ProjectCeilingDisplay`（顯示北移 + 牆面格北 rim 清除）整個刪除；
   `FillWallFaces` 保留且不再依賴前者，只補滿實心區最南那格（南鄰非實心的 tile）。
 - MapSource 介面的 `TryGetCeilingOptics` / `GetCellOpticsWithoutCeiling` 刪除，
-  當時收斂成單一 `GetCellOptics`（後來又因圖面位移拆成 `IsSolid` / `GetAlbedo`，見決策 10）。
+  當時收斂成單一 `GetCellOptics`（後來拆成 `IsSolid` / `GetAlbedo`）。
 - `TilemapLightingMapSource` 從三層 Tilemap 減為兩層（Ground / WallTop）；
   WallFace 層純顯示、光照不讀。Tile Entries 只剩 Tile + Albedo（預設白）。
 
@@ -175,40 +174,46 @@ Global Light 2D 降為 ambient：Sprite-Lit 自動受光、Sprite-Unlit / 粒子
 = 黑暗中發光，所有補償 shader 都可刪。光照計算核心不用動，重寫的是渲染整合層；
 需驗證 Light2D blend style 與貼圖更新流程。目前規模用預除補償已足夠，先不做。
 
-### 10. 實心區圖面位移：逐子格查格線，而非事後搬貼圖
+### 10. 牆頂高度：取樣端位移，不烘進 grid
 
 牆頂 sprite 用 `tileAnchor` 往上偏移繪製（專案是 `y = 1.12`，相對預設 0.5 = 上偏
-0.62 格），光照貼圖卻貼齊格線，明暗邊界會比看到的牆低 0.62 格。
+0.62 格），光照貼圖卻貼齊格線。
 
-做法是在**建 grid 時**處理，不在渲染端補償：`LightingGrid.FillSolid` 逐子格算出
-子格中心的連續 cell 座標、扣掉 `SolidDisplayOffset` 後 floor 回格線去查 `IsSolid`，
-等同把實心區整塊往位移方向搬。好處是遮蔽、法線、反彈全部一致地建立在搬移後的
-形狀上，不會出現「光算在 A、畫在 B」的錯位；位移量自動由 `tileAnchor` 推出，
-美術之後調整不用改程式。
+**走過的彎路**：先在建 grid 時逐子格反向套用位移（`SolidDisplayOffset` + `FillSolid`），
+把實心區整塊搬上去。能對齊，但位移量被量化成 1 / Subdivisions 格——0.62 在細分 2
+只能落在 0.5、細分 4 落在 0.75，且細分上限是 4，任意位移量都對不準。
+成本也差：`IsSolid` 查詢從 tile 數變成子格數。
 
-代價：位移解析度受限於 Subdivisions（1 / n 格，預設 2 = 0.5 格，設 4 = 0.25 格），
-0.62 這種值會被量化。另外實心區不再貼齊 tile 格線，所以 `FillWallFaces` 改成
-逐列掃描找南面（原本只掃 tile 底端列），成本從 tileHeight × width 變成
-height × width；`LightingGrid.Rebuild` 的 `IsSolid` 查詢也從 tile 數變成子格數
-（×Subdivisions²），大地圖畫牆的卡頓會更明顯，見「未來優化路線」。
+**現在的做法**：grid 回到地板平面（實心區 = WallTop 的格子，物理上正確的 footprint，
+不搬移），牆頂改用專屬 shader `TileLighting/WallTop`，在 fragment 取樣時用
+`worldPos − (0, WallTopHeight × cellSize.y)` 去讀光照——取樣是連續的（bilinear /
+Hermite），**位移量給多少都精確**。
 
-albedo 仍以 tile 為單位查（地板貼齊格線，沒有位移），實心子格的 albedo 歸零。
+抵銷全螢幕壓暗的手法就是決策 2 的預除補償推廣版：
 
-### 11. 牆頂受光與高度投影
+```
+牆頂顏色 × SampleTileLightWallTopFactor(p) / SampleTileLightFactor(p)
+```
 
-`LightPropagator.ProjectWallTop`（在 `FillWallFaces` 之後、Compute 的最後一步）：
+除掉稍後全螢幕會乘上的 `factor(p)`、換成 footprint 的 factor，數學上精確。
+`_TileLightActive = 0`（系統停用）時 lerp 回 1，完全不動顏色。
 
-- `TileLightingSettings.LitWallTop`（預設**關**）：關閉時所有實心子格歸零，
-  牆頂一律全黑；`FillWallFaces` 也整段跳過（反正會被歸零）。
-- 開啟時，實心子格的光照改讀南邊 `round(WallTopHeight × Subdivisions)` 個子格的值，
-  等於把牆頂的受光採樣點放到它在地板平面的落點。緊鄰非實心區的那圈牆頂讀到亮的
-  地面所以被照亮，牆內部讀到的還是牆、維持黑——「只有外側亮」是這個投影的自然結果，
-  不是另外做的邊緣偵測。由北往南掃，來源列才不會先被自己的投影覆寫。
+代價：牆頂 Tilemap 必須用專屬材質（專案是 `Assets/Content/Stage/WallTopLit.mat`），
+不能用內建 Sprite-Unlit-Default——這與其他 `TileLighting/` 複製版是同一個限制。
+另外**遮蔽形狀仍然是格子級的**：光場本身就是貼齊格線的貼圖，牆的陰影邊界只能落在
+子格邊界上，這條沒有辦法靠取樣位移解決（要非量化的陰影邊界得換幾何式演算法，
+會失去泛洪的柔和繞牆與 color bleeding，見「未來優化路線」）。
 
-`WallTopHeight`（預設 0.62）與決策 10 的 `SolidDisplayOffset` 數值上是同一件事
-（都是牆頂相對地板的高度），但用途不同、來源也不同：`SolidDisplayOffset` 由
-`tileAnchor` 自動推出、負責讓明暗邊界對齊 sprite；`WallTopHeight` 是 Settings 上的
-美術參數、負責受光的空間感。刻意不合併，兩者可以分開調。
+### 11. 牆頂受光開關
+
+`TileLightingSettings.LitWallTop`（預設**關**）與 `WallTopHeight`（預設 0.62 格）
+都只影響渲染，不進傳播演算法——`TileLightingSystem.UploadShaderGlobals` 把兩者打包成
+全域 `_TileLightWallTop`（x = 世界座標 Y 位移、y = 是否受光），由決策 10 的
+`SampleTileLightWallTopFactor` 消費：
+
+- 關閉時牆頂只吃環境光（`clamp(ambient, MIN, 1)`），一律全黑、光照不到。
+- 開啟時讀 footprint 的地面光照。緊鄰非實心區的那圈牆頂讀到亮的地面所以被照亮，
+  牆內部讀到的還是牆（黑）。「只有外側亮」是取樣位置的自然結果，不是邊緣偵測。
 
 ### 12. 亮暗漸層開關
 

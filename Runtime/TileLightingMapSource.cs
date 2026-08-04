@@ -27,9 +27,6 @@ namespace Module.TileLighting
         public abstract Vector3 CellToWorld(Vector3Int cell);
 
         /// <inheritdoc/>
-        public virtual Vector2 SolidDisplayOffset => Vector2.zero;
-
-        /// <inheritdoc/>
         public abstract bool IsSolid(Vector3Int cell);
 
         /// <inheritdoc/>

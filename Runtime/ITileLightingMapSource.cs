@@ -33,13 +33,6 @@ namespace Module.TileLighting
         Vector3 CellToWorld(Vector3Int cell);
 
         /// <summary>
-        /// 實心區的圖面在畫面上相對格線的位移（cell 單位）。
-        /// 牆頂 sprite 通常靠 tileAnchor 往上偏移，光照的明暗邊界要跟著偏才會對齊圖面。
-        /// 沒有位移的來源回傳零。
-        /// </summary>
-        Vector2 SolidDisplayOffset => Vector2.zero;
-
-        /// <summary>
         /// 該格是否為實心區（完全不透光、不反彈）；非實心區必定透光。
         /// </summary>
         bool IsSolid(Vector3Int cell);
