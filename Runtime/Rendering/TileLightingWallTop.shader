@@ -1,7 +1,7 @@
 // 牆頂專用的 sprite shader（給 WallTop Tilemap 的 TilemapRenderer 用）。
-// 以「2D/Sprite-Unlit-Default」為底，把上色用的光照換成牆頂 footprint（南邊
-// Wall Top Height 格）的地面光照——牆頂是抬高的表面，光要從地板爬上來。
-// 位移在取樣時做，精度連續，不受光照貼圖的子格解析度限制。
+// 以「2D/Sprite-Unlit-Default」為底，把上色用的光照換成牆頂專用光照貼圖——
+// 該貼圖由 WallTopLightBuilder 以相鄰地板的平均算出，解析度與漸層都與地板獨立。
+// 取樣前先減掉 Wall Top Height 把畫面位置對回牆頂實際站的那一格。
 // 作法是先除掉稍後全螢幕壓暗會乘上的 factor，再乘上 footprint 的 factor。
 Shader "TileLighting/WallTop"
 {

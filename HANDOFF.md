@@ -26,11 +26,12 @@ Core Keeper 風格的 2D tile 光照：光從光源在格子間 BFS 泛洪擴散
 | `ScriptedLightingMapSource.cs` | 純程式實作：`SetCell` 寫入每格是否實心 / albedo，接自製地圖資料用 |
 | `LightingGrid.cs` | 從 MapSource 建每子格 solid / albedo / 牆面法線快取 |
 | `LightPropagator.cs` | 純 C# 演算法：BFS 泛洪 + N 輪反彈，不碰場景物件 |
+| `WallTopLightBuilder.cs` | 純 C# 演算法：由地板光算出牆頂專用光照（相鄰地板平均 + 逐圈往內衰減） |
 | `Rendering/TileLightingRenderFeature.cs` | RenderGraph 全螢幕 pass，注入 2D Renderer |
 | `Rendering/TileLightingComposite.shader` | 乘法壓暗（Blend DstColor Zero）+ 平滑取樣 |
 | `Rendering/TileLightingCommon.hlsl` | 共用取樣函式與 `TILE_LIGHT_MIN_FACTOR`，composite 與所有補償 shader 必須同一套 |
 | `Rendering/TileLightingSpriteGlow.shader` | 發光體 sprite：預除補償 + HDR Tint + Immunity（預設 1） |
-| `Rendering/TileLightingWallTop.shader` | 牆頂 Tilemap 專用：改讀 footprint（南邊 WallTopHeight 格）的光照，位移在取樣端做（決策 10） |
+| `Rendering/TileLightingWallTop.shader` | 牆頂 Tilemap 專用：改讀牆頂專用光照貼圖，畫面位置往下位移對回 footprint（決策 10、13） |
 | `Rendering/TileLightingSpriteUnlit.shader` | URP `2D/Sprite-Unlit-Default` 複製版 + Immunity（預設 0） |
 | `Rendering/TileLightingParticlesUnlit.shader`（+ ForwardPass / Input hlsl） | URP `Particles/Unlit` 複製版 + Immunity |
 | `Rendering/TileLightingUnlit.shader`（+ ForwardPass / Input hlsl） | URP `Unlit` 複製版 + Immunity |
@@ -186,8 +187,8 @@ Global Light 2D 降為 ambient：Sprite-Lit 自動受光、Sprite-Unlit / 粒子
 
 **現在的做法**：grid 回到地板平面（實心區 = WallTop 的格子，物理上正確的 footprint，
 不搬移），牆頂改用專屬 shader `TileLighting/WallTop`，在 fragment 取樣時用
-`worldPos − (0, WallTopHeight × cellSize.y)` 去讀光照——取樣是連續的（bilinear /
-Hermite），**位移量給多少都精確**。
+`worldPos − (0, WallTopHeight × cellSize.y)` 把畫面位置對回 footprint——位移是連續的，
+**位移量給多少都精確**。（讀的是哪張貼圖見決策 13。）
 
 抵銷全螢幕壓暗的手法就是決策 2 的預除補償推廣版：
 
@@ -207,13 +208,16 @@ Hermite），**位移量給多少都精確**。
 ### 11. 牆頂受光開關
 
 `TileLightingSettings.LitWallTop`（預設**關**）與 `WallTopHeight`（預設 0.62 格）
-都只影響渲染，不進傳播演算法——`TileLightingSystem.UploadShaderGlobals` 把兩者打包成
-全域 `_TileLightWallTop`（x = 世界座標 Y 位移、y = 是否受光），由決策 10 的
+都只影響渲染，不進傳播演算法——`TileLightingSystem.UploadShaderGlobals` 把它們打包成
+全域 `_TileLightWallTop`（x = 世界座標 Y 位移、y = 是否受光、z = 是否平滑），由決策 10 的
 `SampleTileLightWallTopFactor` 消費：
 
-- 關閉時牆頂只吃環境光（`clamp(ambient, MIN, 1)`），一律全黑、光照不到。
-- 開啟時讀 footprint 的地面光照。緊鄰非實心區的那圈牆頂讀到亮的地面所以被照亮，
-  牆內部讀到的還是牆（黑）。「只有外側亮」是取樣位置的自然結果，不是邊緣偵測。
+- 關閉時牆頂只吃環境光（`clamp(ambient, MIN, 1)`），一律全黑、光照不到；
+  `WallTopLightBuilder` 與牆頂貼圖上傳也整個跳過，不付成本。
+- 開啟時讀決策 13 的牆頂專用貼圖。
+- `WallTopHeight` 是**純對位參數**：填 WallTop Tilemap 的 `tileAnchor.y − 0.5`。
+  填錯會對到隔壁格（亮度張冠李戴），但數值大小本身不再影響亮暗
+  （舊版是「往南取樣多遠」，會當亮度旋鈕用，已不是了）。
 
 ### 12. 亮暗漸層開關
 
@@ -222,6 +226,31 @@ Hermite），**位移量給多少都精確**。
 開啟時回到 bilinear + `TileLightingCommon.hlsl` 的 UV smoothstep 重整（Hermite）。
 shader 端靠全域 `_TileLightSmooth` 分支，composite 與所有補償 shader 共用同一函式，
 預除補償照樣精確抵銷。
+
+### 13. 牆頂光照獨立成第二張貼圖
+
+原本牆頂就是拿地板的光照貼圖往南偏移取樣，所以牆頂的解析度、漸層、亮度分布
+全部綁在地板上，牆頂看起來只是地板光場的延伸；而且會被 bilinear 從外側暈進來，
+沒有明確的牆頂／地板分界。改成獨立算一張 `_TileLightWallTopTex`：
+
+- `WallTopLightBuilder.Build` 在 `Recompute` 的傳播之後跑，輸出解析度用
+  `WallTopSubdivisions`（與地板的 `TextureSubdivisions` 各自獨立）。
+- 第 0 圈：實心格取**周圍 8 格（含對角）非實心格**的地板光平均。含對角是刻意的，
+  否則凹角會出現突兀的暗塊。兩邊解析度不同時的對位在 `AverageFloorLight` 處理
+  （牆頂格覆蓋到的地板子格全部平均）。
+- 第 k 圈：往牆內擴散，值 = 已指派鄰居的平均 × `WallTopInwardFlow`，逐圈複利衰減。
+  `0` = 只有外圈亮、牆內全黑；`1` = 完全流入。同一圈的格子先全部算完才一起標記，
+  不會互相取用。
+- 只讀**非實心**鄰居，所以牆面直射加亮（決策 8 的 `FillWallFaces`）不會漏進牆頂。
+- shader 端 `SampleTileLightMap` 是從舊 `SampleTileLightFactor` 抽出來的共用取樣，
+  地板與牆頂各帶自己的 texSize 與 smooth 旗標進去，Hermite 那段只有一份。
+
+**為什麼不能只靠 RenderFeature 做**（評估過）：composite 是全螢幕 pass，手上沒有
+「哪些 pixel 是牆頂」的資訊，而牆頂／地板的分界是牆頂 sprite 的幾何邊緣、不是光照
+網格線（牆頂高度任意，邊緣落在任意位置）。要讓全螢幕 pass 知道就得先把 WallTop
+tilemap 畫成 stencil / mask——那本身就需要牆頂專用 pass 與材質，繞回同一個限制，
+還多一次 draw 與一張 RT。用 LayerMask 過濾 renderer 也沒用：壓暗是 blend 到已合成
+的畫面上，不是逐 renderer 的。
 
 ## 已知限制
 

@@ -18,10 +18,17 @@ namespace Module.TileLighting
         private static readonly int TileLightActiveId = Shader.PropertyToID("_TileLightActive");
         private static readonly int TileLightSmoothId = Shader.PropertyToID("_TileLightSmooth");
         private static readonly int TileLightWallTopId = Shader.PropertyToID("_TileLightWallTop");
+        private static readonly int TileLightWallTopTexId = Shader.PropertyToID(
+            "_TileLightWallTopTex"
+        );
+        private static readonly int TileLightWallTopTexSizeId = Shader.PropertyToID(
+            "_TileLightWallTopTexSize"
+        );
 
         private static readonly ProfilerMarker s_rebuildMarker = new("TileLighting.RebuildGrid");
         private static readonly ProfilerMarker s_propagateMarker = new("TileLighting.Propagate");
         private static readonly ProfilerMarker s_uploadMarker = new("TileLighting.UploadTexture");
+        private static readonly ProfilerMarker s_wallTopMarker = new("TileLighting.WallTopLight");
 
         // 系統尚未 Awake 前先註冊的光源暫存區
         private static readonly List<TileLightSource2D> s_pendingSources = new();
@@ -59,6 +66,9 @@ namespace Module.TileLighting
         private Vector3[] _lightBuffer;
         private Color[] _pixelBuffer;
         private Texture2D _lightTexture;
+        private Vector3[] _wallTopBuffer;
+        private Color[] _wallTopPixelBuffer;
+        private Texture2D _wallTopTexture;
         private bool _lightDirty;
         private bool _gridDirty;
 
@@ -251,6 +261,10 @@ namespace Module.TileLighting
             {
                 Destroy(_lightTexture);
             }
+            if (_wallTopTexture != null)
+            {
+                Destroy(_wallTopTexture);
+            }
         }
 
         private void SubscribeMapSource()
@@ -357,39 +371,68 @@ namespace Module.TileLighting
         // 每 tile 細分數（來自 Settings，夾在合理範圍）
         private int Subdivisions => Mathf.Clamp(_settings.TextureSubdivisions, 1, 4);
 
+        // 牆頂每 tile 細分數，與地板各自獨立
+        private int WallTopSubdivisions => Mathf.Clamp(_settings.WallTopSubdivisions, 1, 4);
+
         /// <summary>
         /// 依目前 bounds 與細分數配置貼圖與緩衝區，尺寸沒變就沿用。
         /// </summary>
         private void AllocateBuffers()
         {
-            int width = _lightingSize.x * Subdivisions;
-            int height = _lightingSize.y * Subdivisions;
+            AllocateLightTexture(
+                "TileLightTexture",
+                Subdivisions,
+                _settings.SmoothGradient,
+                ref _lightTexture,
+                ref _lightBuffer,
+                ref _pixelBuffer
+            );
+            AllocateLightTexture(
+                "TileLightWallTopTexture",
+                WallTopSubdivisions,
+                _settings.WallTopSmoothGradient,
+                ref _wallTopTexture,
+                ref _wallTopBuffer,
+                ref _wallTopPixelBuffer
+            );
+        }
+
+        /// <summary>
+        /// 依細分數配置一張光照貼圖與對應緩衝區，尺寸沒變就只更新 filter mode。
+        /// </summary>
+        private void AllocateLightTexture(
+            string textureName,
+            int subdivisions,
+            bool smooth,
+            ref Texture2D texture,
+            ref Vector3[] lightBuffer,
+            ref Color[] pixelBuffer
+        )
+        {
+            int width = _lightingSize.x * subdivisions;
+            int height = _lightingSize.y * subdivisions;
             // 平滑漸層靠 bilinear + shader 端 Hermite；關閉時用 Point 讓每個子格是硬邊實色
-            FilterMode filter = _settings.SmoothGradient ? FilterMode.Bilinear : FilterMode.Point;
-            if (
-                _lightTexture != null
-                && _lightTexture.width == width
-                && _lightTexture.height == height
-            )
+            FilterMode filter = smooth ? FilterMode.Bilinear : FilterMode.Point;
+            if (texture != null && texture.width == width && texture.height == height)
             {
-                _lightTexture.filterMode = filter;
+                texture.filterMode = filter;
                 return;
             }
 
-            if (_lightTexture != null)
+            if (texture != null)
             {
-                Destroy(_lightTexture);
+                Destroy(texture);
             }
 
             // RGBAHalf：可存 >1 的 HDR 光值；linear:true 確保全程 linear 不經 sRGB 轉換
-            _lightTexture = new Texture2D(width, height, TextureFormat.RGBAHalf, false, true)
+            texture = new Texture2D(width, height, TextureFormat.RGBAHalf, false, true)
             {
-                name = "TileLightTexture",
+                name = textureName,
                 filterMode = filter,
                 wrapMode = TextureWrapMode.Clamp,
             };
-            _lightBuffer = new Vector3[width * height];
-            _pixelBuffer = new Color[width * height];
+            lightBuffer = new Vector3[width * height];
+            pixelBuffer = new Color[width * height];
         }
 
         /// <summary>
@@ -414,19 +457,49 @@ namespace Module.TileLighting
                 LastComputeMilliseconds = _stopwatch.Elapsed.TotalMilliseconds;
             }
 
+            if (_settings.LitWallTop)
+            {
+                using (s_wallTopMarker.Auto())
+                {
+                    WallTopLightBuilder.Build(
+                        _grid,
+                        _lightBuffer,
+                        WallTopSubdivisions,
+                        _settings.WallTopInwardFlow,
+                        _wallTopBuffer
+                    );
+                }
+            }
+
             using (s_uploadMarker.Auto())
             {
                 _stopwatch.Restart();
-                for (int i = 0; i < _lightBuffer.Length; i++)
+                WriteTexture(_lightBuffer, _pixelBuffer, _lightTexture);
+                if (_settings.LitWallTop)
                 {
-                    Vector3 light = _lightBuffer[i];
-                    _pixelBuffer[i] = new Color(light.x, light.y, light.z, 1f);
+                    WriteTexture(_wallTopBuffer, _wallTopPixelBuffer, _wallTopTexture);
                 }
-                _lightTexture.SetPixels(_pixelBuffer);
-                _lightTexture.Apply(false);
                 _stopwatch.Stop();
                 LastUploadMilliseconds = _stopwatch.Elapsed.TotalMilliseconds;
             }
+        }
+
+        /// <summary>
+        /// 把光照緩衝寫進貼圖。
+        /// </summary>
+        private static void WriteTexture(
+            Vector3[] lightBuffer,
+            Color[] pixelBuffer,
+            Texture2D texture
+        )
+        {
+            for (int i = 0; i < lightBuffer.Length; i++)
+            {
+                Vector3 light = lightBuffer[i];
+                pixelBuffer[i] = new Color(light.x, light.y, light.z, 1f);
+            }
+            texture.SetPixels(pixelBuffer);
+            texture.Apply(false);
         }
 
         /// <summary>
@@ -460,15 +533,22 @@ namespace Module.TileLighting
                 new Vector4(width, height, 1f / width, 1f / height)
             );
             Shader.SetGlobalFloat(TileLightSmoothId, _settings.SmoothGradient ? 1f : 0f);
-            // 牆頂 shader 用：footprint 的世界座標 Y 位移（牆頂高度 × 格高）與受光開關
+            // 牆頂 shader 用：對回 footprint 的世界座標 Y 位移、受光開關、平滑開關
             Shader.SetGlobalVector(
                 TileLightWallTopId,
                 new Vector4(
                     _settings.WallTopHeight * cellSize.y,
                     _settings.LitWallTop ? 1f : 0f,
-                    0f,
+                    _settings.WallTopSmoothGradient ? 1f : 0f,
                     0f
                 )
+            );
+            int wallTopWidth = _lightingSize.x * WallTopSubdivisions;
+            int wallTopHeight = _lightingSize.y * WallTopSubdivisions;
+            Shader.SetGlobalTexture(TileLightWallTopTexId, _wallTopTexture);
+            Shader.SetGlobalVector(
+                TileLightWallTopTexSizeId,
+                new Vector4(wallTopWidth, wallTopHeight, 1f / wallTopWidth, 1f / wallTopHeight)
             );
             // 自發光補償 shader 用：系統運作中才做預除補償
             Shader.SetGlobalFloat(TileLightActiveId, 1f);

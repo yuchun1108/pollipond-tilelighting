@@ -26,10 +26,13 @@ Core Keeper 風格的 2D tile 光照：光在格子間泛洪擴散、逐格衰�
 光照不讀它——牆面的受光是實心區最南那格算出來的，見「牆面直射加亮」。
 
 **牆頂是抬高的表面**：光照平面就是地板平面，grid 貼齊格線。牆頂 sprite 通常靠
-`tileAnchor` 畫在抬高的位置（專案是 `y = 1.12`，等於上偏 0.62 格），它要吃的是
-自己 footprint 的光——這件事由專屬 shader 在取樣時處理，所以 **WallTop Tilemap 的
-材質必須設成 `TileLighting/WallTop`**，並把 Settings 的 **Wall Top Height** 設成
-同樣的位移量（本專案 0.62）。取樣位移是連續的，任何數值都精確對齊。
+`tileAnchor` 畫在抬高的位置（專案是 `y = 1.12`，等於上偏 0.62 格），所以 **WallTop
+Tilemap 的材質必須設成 `TileLighting/WallTop`**，並把 Settings 的 **Wall Top Height**
+設成同樣的位移量（本專案 0.62），shader 才知道要把畫面位置對回牆頂實際站的那一格。
+
+牆頂的亮度走**獨立的一張光照貼圖**：每個牆頂格取「周圍 8 格地板」的平均，
+再依 **Wall Top Inward Flow** 一圈一圈往牆內衰減。解析度與漸層都跟地板分開設，
+所以牆頂與地板的漸層不會混在一起，交界就是牆頂 sprite 的邊緣。
 
 ## 想做什麼，去哪裡改
 
@@ -43,8 +46,10 @@ Core Keeper 風格的 2D tile 光照：光在格子間泛洪擴散、逐格衰�
 | **光照解析度** | Settings 的 **Texture Subdivisions**（每 tile 細分數 1~4，預設 2）：越高格子越細、光源移動越平滑，成本 ×n² |
 | **亮暗漸層 / 硬邊格子** | Settings 的 **Smooth Gradient**（預設關）：關 = 每個子格一塊實色、看得到光照網格；開 = Hermite 內插平滑過渡 |
 | **牆面直射加亮** | Settings 的 **Wall Direct Boost**（0~2，預設 0.8）：被直接照射的牆面加亮。0 = 關閉 |
-| **牆頂受光** | Settings 的 **Lit Wall Top**（預設關）：關 = 所有牆頂全黑；開 = 緊鄰非實心區的那圈牆頂受光。牆頂 Tilemap 的材質要用 `TileLighting/WallTop` 才有作用 |
-| **牆頂高度** | Settings 的 **Wall Top Height**（格，預設 0.62）：牆頂讀南邊這個距離的地面光照，模擬地板到牆頂的空間感。填 WallTop Tilemap `tileAnchor.y − 0.5` 的值 |
+| **牆頂受光** | Settings 的 **Lit Wall Top**（預設關）：關 = 所有牆頂全黑；開 = 牆頂依周圍地板受光。牆頂 Tilemap 的材質要用 `TileLighting/WallTop` 才有作用 |
+| **牆頂高度** | Settings 的 **Wall Top Height**（格，預設 0.62）：牆頂 sprite 在畫面上往上偏移的量，用來對回它實際站的那一格。填 WallTop Tilemap `tileAnchor.y − 0.5` 的值。數值本身不影響亮暗 |
+| **牆頂解析度 / 漸層** | Settings 的 **Wall Top Subdivisions**（1~4，預設 1）與 **Wall Top Smooth Gradient**，與地板的同名設定各自獨立 |
+| **牆頂內部亮度** | Settings 的 **Wall Top Inward Flow**（0~1，預設 0.5）：外圈亮度往牆內流進去的比例，每往內一圈乘一次。0 = 只有外圈亮、牆內全黑 |
 | **換地圖 / 擴大範圍** | `TilemapLightingMapSource` 上換 Tilemap 引用、`TileLightingSystem` 調 **Lighting Center / Lighting Size**（要蓋住整張地圖） |
 | **不用 Tilemap、接自製地圖資料** | 場景放 `ScriptedLightingMapSource`，指給 `TileLightingSystem` 的 **Map Source**，程式用 `SetCell(cell, solid, albedo)` 寫入實心區與地板；純 C# 資料層可實作 `ITileLightingMapSource` 後用 `SetMapSource` 注入 |
 | **手動掛 RenderFeature** | 選 `Assets/Settings/Renderer2D.asset` → Add Renderer Feature → Tile Lighting Render Feature，Shader 欄指定 `TileLightingComposite` |
@@ -65,7 +70,7 @@ Ground 層是空格（沒鋪 tile）則不反彈。
 | 粒子特效 | `TileLighting/Particles/Unlit` |
 | Mesh / Quad / Trail / Line | `TileLighting/Unlit` |
 | 發光體 sprite（要 HDR 顏色） | `TileLighting/Sprite-Glow`（Immunity 預設 1，Tint 是 HDR 色） |
-| 牆頂 Tilemap | `TileLighting/WallTop`（沒有 Immunity，改吃 footprint 的光） |
+| 牆頂 Tilemap | `TileLighting/WallTop`（沒有 Immunity，改吃牆頂專用光照貼圖） |
 
 **HDR 泛光**：把材質的 HDR 顏色亮度拉 > 1（`Sprite-Glow` 的 **Tint**、
 `Particles/Unlit` 的 **_EmissionColor**），配合場景 Global Volume 的 Bloom

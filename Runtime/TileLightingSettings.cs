@@ -55,12 +55,26 @@ namespace Module.TileLighting
         public bool LitWallTop;
 
         [Tooltip(
-            "地板到牆頂的高度（格）。牆頂的光照改讀南邊這個距離的地面值，"
-                + "模擬光要從地板爬上牆頂的空間感；需開啟 Lit Wall Top。"
-                + "實際精度為 1 / Texture Subdivisions 格"
+            "牆頂 sprite 在畫面上往上偏移的量（格），用來把牆頂對回它實際站的那一格。"
+                + "填 WallTop Tilemap 的 Tile Anchor Y 減 0.5；填錯會對到隔壁格，"
+                + "但數值本身不影響亮暗"
         )]
         [Range(0f, 2f)]
         public float WallTopHeight = 0.62f;
+
+        [Tooltip("牆頂光照的每 tile 細分數，與地板的 Texture Subdivisions 各自獨立")]
+        [Range(1, 4)]
+        public int WallTopSubdivisions = 1;
+
+        [Tooltip("牆頂的亮暗平滑漸層，與地板的 Smooth Gradient 各自獨立")]
+        public bool WallTopSmoothGradient;
+
+        [Tooltip(
+            "牆頂外圈的亮度往牆內流進去的比例，每往內一圈乘一次。"
+                + "0 = 只有外圈亮、牆內全黑，1 = 完全流入（內部格 = 周圍已亮格的平均）"
+        )]
+        [Range(0f, 1f)]
+        public float WallTopInwardFlow = 0.5f;
 
         [Header("傳播")]
         [Tooltip("光強度低於此值就停止傳播")]
