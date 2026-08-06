@@ -466,6 +466,7 @@ namespace Module.TileLighting
                         _lightBuffer,
                         WallTopSubdivisions,
                         _settings.WallTopInwardFlow,
+                        _settings.CutoffThreshold,
                         _wallTopBuffer
                     );
                 }

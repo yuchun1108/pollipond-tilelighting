@@ -29,12 +29,14 @@ namespace Module.TileLighting
         /// <param name="floorLight">地板光照緩衝，解析度為 grid.Subdivisions</param>
         /// <param name="wallSubdivisions">牆頂每 tile 的細分數</param>
         /// <param name="inwardFlow">外圈亮度往牆內流入的比例，每往內一圈乘一次</param>
+        /// <param name="cutoff">亮度低於此值就不再往內推，避免掃過整片實心區</param>
         /// <param name="output">輸出緩衝，長度至少為牆頂格總數</param>
         public static void Build(
             LightingGrid grid,
             Vector3[] floorLight,
             int wallSubdivisions,
             float inwardFlow,
+            float cutoff,
             Vector3[] output
         )
         {
@@ -85,9 +87,15 @@ namespace Module.TileLighting
                         continue;
                     }
                     int index = y * width + x;
-                    output[index] = sum / found;
+                    Vector3 value = sum / found;
+                    output[index] = value;
                     s_assigned[index] = true;
-                    s_frontier.Add(index);
+                    // 已經暗到看不見的第 0 圈不當擴散起點：省掉整片實心區的掃描，
+                    // 也避免「面向暗房間的那一側」把 0 平均進牆內、讓薄牆比厚岩層更暗
+                    if (MaxChannel(value) >= cutoff)
+                    {
+                        s_frontier.Add(index);
+                    }
                 }
             }
 
@@ -157,15 +165,23 @@ namespace Module.TileLighting
                     output[index] = found > 0 ? sum / found * inwardFlow : Vector3.zero;
                 }
 
+                // 掉到 cutoff 以下就不再往內推（值仍寫入，只是不當下一圈的起點）
+                s_frontier.Clear();
                 foreach (int index in s_next)
                 {
                     s_assigned[index] = true;
                     s_pending[index] = false;
+                    if (MaxChannel(output[index]) >= cutoff)
+                    {
+                        s_frontier.Add(index);
+                    }
                 }
-
-                s_frontier.Clear();
-                s_frontier.AddRange(s_next);
             }
+        }
+
+        private static float MaxChannel(Vector3 value)
+        {
+            return Mathf.Max(value.x, Mathf.Max(value.y, value.z));
         }
 
         /// <summary>
