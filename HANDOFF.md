@@ -11,7 +11,7 @@ Core Keeper 風格的 2D tile 光照：光從光源在格子間 BFS 泛洪擴散
 渲染流程：`LightPropagator` 算出每子格 linear RGB → 寫入 `RGBAHalf` 光照貼圖
 （1 tile = Subdivisions² 個 pixel）→ `TileLightingRenderFeature` 在
 `AfterRenderingTransparents` 畫全螢幕三角形，用 `Blend DstColor Zero` 把畫面乘上
-`clamp(ambient + 該位置光照, TILE_LIGHT_MIN_FACTOR, 1)`（Hermite 平滑取樣）。
+`clamp(ambient + 該位置光照, TILE_LIGHT_MIN_FACTOR, 1)`（可選 Hermite 平滑取樣，見決策 12）。
 
 ## 架構
 
@@ -19,7 +19,7 @@ Core Keeper 風格的 2D tile 光照：光從光源在格子間 BFS 泛洪擴散
 |---|---|
 | `TileLightingSystem.cs` | 場景單例。管光源註冊、快取、光照貼圖，dirty 時在 LateUpdate 重算；`SetMapSource` 可注入純 C# 地圖來源 |
 | `TileLightSource2D.cs` | 光源元件（Color / Intensity / Range），移動超過 epsilon 自動 MarkDirty |
-| `TileLightingSettings.cs` | ScriptableObject：環境光、反彈、解析度與傳播參數（無 Tilemap 相依） |
+| `TileLightingSettings.cs` | ScriptableObject：環境光、反彈、解析度、光形狀、牆頂與傳播參數（無 Tilemap 相依） |
 | `ITileLightingMapSource.cs` | 地圖資料來源 interface：座標轉換 + 每格光學屬性 + MapChanged event，核心與 Tilemap 解耦的接縫 |
 | `TileLightingMapSource.cs` | interface 的 MonoBehaviour 基底，供場景元件型來源繼承 |
 | `TilemapLightingMapSource.cs` | Tilemap 實作：WallTop 層有 tile = 實心區，Ground 層查 albedo 表，tile 變更自動通知；唯一依賴 UnityEngine.Tilemaps 的執行期程式 |
@@ -36,7 +36,6 @@ Core Keeper 風格的 2D tile 光照：光從光源在格子間 BFS 泛洪擴散
 | `Rendering/TileLightingParticlesUnlit.shader`（+ ForwardPass / Input hlsl） | URP `Particles/Unlit` 複製版 + Immunity |
 | `Rendering/TileLightingUnlit.shader`（+ ForwardPass / Input hlsl） | URP `Unlit` 複製版 + Immunity |
 | `Editor/TileLightingClonedShaderGUI.cs` | 反射包裝 URP internal shader GUI，追加 Immunity 欄位 |
-| `Samples~/Demo/EmissiveDemoMover.cs` | Demo 用：兩點間往返移動，對照補償效果 |
 
 ## 資料慣例
 
@@ -130,18 +129,16 @@ MapSource 不反向依賴系統 singleton；Tilemap 的 tile 變更監聽
 `Sprite-Glow`（原名 EmissiveSprite，已改名）是唯一有 **[HDR] Tint** 的 sprite shader
 ——`SpriteRenderer.color` 內部是 LDR（Color32），HDR 顏色只能從材質屬性給。
 Immunity 預設 1（發光體專用）；複製版預設 0（= URP 原版行為）。
-兩個 Demo 材質（`EmissiveGlow.mat` / `EmissiveGlowHDR.mat`）都用它。
+Demo 材質 `EmissiveGlow.mat` 用它。
 改名時保留了 .meta GUID，材質引用未斷。
 
 ### 6. Bloom / HDR 設定
 
 - Bloom 走 URP 後製：相機開 `renderPostProcessing`、場景放 `Global Volume` 掛
-  Bloom profile（範例 `Samples~/Demo/PostFxProfile.asset`：threshold 1 / intensity 0.8 /
-  scatter 0.7）。threshold 1 = 只有 HDR > 1 的顏色泛光；一般畫面壓暗後 ≤ 1 不受影響。
+  Bloom（建議 threshold 1 / intensity 0.8 / scatter 0.7）。threshold 1 = 只有 HDR > 1
+  的顏色泛光；一般畫面壓暗後 ≤ 1 不受影響。**Demo 場景沒有附 Volume**，要驗 Bloom 得自己放。
 - 後製在 composite 之後執行，所以補償物件的 HDR 值（如 Tint 亮度 4）穿過壓暗後
   仍是 4，Bloom 光暈在亮暗區都穩定。
-- 歷史：`Assets/Scenes/SampleScene/Global Volume Profile.asset` 是更早嘗試留下的
-  孤兒 profile（場景中無 Volume 引用、Bloom intensity 0），可刪。
 
 ### 8. 實心區二元化：WallTop 決定遮光，拿掉透光率
 
@@ -302,11 +299,10 @@ bounds 都無關，所以多盞燈的噪點一致、燈移動時光斑形狀隨�
 - 遮蔽只能是網格（子格精度最細 1/4 tile）；要真正的多邊形硬影得換 raycast /
   shadow geometry 演算法，會失去泛洪的柔和繞牆與 color bleeding 特性，不建議混用。
 
-## Demo 物件（SampleScene）
+## Demo 物件（`Samples~/Demo/DemoScene`）
 
-- `EmissiveDemo_Mover`：兩點間往返穿過亮暗區。上 = `Glow_Emissive`（補償）、
-  中 = `Glow_HDR`（HDR Tint 4 + Bloom）、下 = `Glow_Normal`（無補償，會隨環境明滅）。
-- `EmissiveDemo_Static`：黑暗角落。左 = 補償、右 = 無補償、上 = HDR。
+- `EmissiveDemo` 底下兩顆對照球：`Glow_Emissive`（`EmissiveGlow.mat`，Immunity 1，
+  黑暗中維持原亮度）與 `Glow_Normal`（內建材質，會隨環境明滅）。兩者都是靜止的。
 - 讀取某位置亮度做遊戲邏輯（潛行判定等）：光照結果在 `TileLightingSystem._lightBuffer`
   （private），尚無公開取樣 API；需要時加 `SampleLight(Vector3 worldPos)` 做 bilinear
   取樣 + ambient 即與畫面一致（曾討論、未實作）。

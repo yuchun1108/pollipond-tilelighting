@@ -1,7 +1,7 @@
 # Tile Lighting — Tile-Based 光傳播系統
 
 Core Keeper 風格的 2D tile 光照：光在格子間泛洪擴散、逐格衰減、牆吸光遮蔽，
-有色地板反彈染色（color bleeding），渲染為平滑漸層。
+有色地板反彈染色（color bleeding），可選硬邊格子或平滑漸層。
 架構、設計決策與已知限制見 [HANDOFF.md](HANDOFF.md)。
 
 ## 快速開始
@@ -75,9 +75,10 @@ Ground 層是空格（沒鋪 tile）則不反彈。
 | 牆頂 Tilemap | `TileLighting/WallTop`（沒有 Immunity，改吃牆頂專用光照貼圖） |
 
 **HDR 泛光**：把材質的 HDR 顏色亮度拉 > 1（`Sprite-Glow` 的 **Tint**、
-`Particles/Unlit` 的 **_EmissionColor**），配合場景 Global Volume 的 Bloom
-（範例 profile：`Samples~/Demo/PostFxProfile.asset`）就會泛光。
-注意 `SpriteRenderer.color` 是 LDR，HDR 一定要從材質屬性給。
+`Particles/Unlit` 的 **_EmissionColor**），再自行在場景放 Global Volume 掛 Bloom
+（threshold 1 = 只有 HDR > 1 的顏色泛光，壓暗後的一般畫面不受影響），
+相機也要開 **Post Processing**。注意 `SpriteRenderer.color` 是 LDR，
+HDR 一定要從材質屬性給。Demo 場景沒有附 Volume。
 
 ## Runtime API
 
@@ -95,6 +96,7 @@ Editor 風扇大聲通常是不鎖幀，勾 Game view 的 **VSync (Game view onl
 ## 調校建議
 
 - 光源 Range 是「光衰減到閾值的距離（格）」，邊緣有 soft knee，不會有截斷邊。
-- 漸層嫌硬：Settings 的 **Texture Subdivisions** 調到 3~4。
+- 漸層嫌硬：先開 **Smooth Gradient**（預設關，關的時候每個子格是一塊實色），
+  還不夠再把 **Texture Subdivisions** 調到 3~4。
 - Subdivisions 設 1 是降級模式：格內沒有子格可表現漸層，牆面立面也不做直向補滿（不建議）。
 - 反彈爆亮不用擔心：能量每輪幾何遞減，shader 端也有 saturate 保底。
