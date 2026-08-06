@@ -45,6 +45,8 @@ Tilemap 的材質必須設成 `TileLighting/WallTop`**，並把 Settings 的 **W
 | **反彈光** | Settings 的 **Bounce Count**（0 = 關）、**Bounce Strength**（強度）、**Bounce Falloff**（擴散距離） |
 | **光照解析度** | Settings 的 **Texture Subdivisions**（每 tile 細分數 1~4，預設 2）：越高格子越細、光源移動越平滑，成本 ×n² |
 | **亮暗漸層 / 硬邊格子** | Settings 的 **Smooth Gradient**（預設關）：關 = 每個子格一塊實色、看得到光照網格；開 = Hermite 內插平滑過渡 |
+| **光斑形狀（圓 / 八角星）** | Settings 的 **Circular Falloff**（預設開）：開 = 正圓；關 = 看得到 8 方向泛洪造成的八角星光芒 |
+| **打散光斑輪廓** | Settings 的 **Light Shape Noise**（格，預設 0 = 關）與 **Light Shape Noise Scale**（幾格一個起伏）：讓光的輪廓不規則、看不出特定圖形。噪點錨在世界格線上，燈移動時形狀會跟著地形變。圓 / 八角星兩種模式都能加 |
 | **牆面直射加亮** | Settings 的 **Wall Direct Boost**（0~2，預設 0.8）：被直接照射的牆面加亮。0 = 關閉 |
 | **牆頂受光** | Settings 的 **Lit Wall Top**（預設關）：關 = 所有牆頂全黑；開 = 牆頂依周圍地板受光。牆頂 Tilemap 的材質要用 `TileLighting/WallTop` 才有作用 |
 | **牆頂高度** | Settings 的 **Wall Top Height**（格，預設 0.62）：牆頂 sprite 在畫面上往上偏移的量，用來對回它實際站的那一格。填 WallTop Tilemap `tileAnchor.y − 0.5` 的值。數值本身不影響亮暗 |

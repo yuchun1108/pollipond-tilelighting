@@ -43,6 +43,24 @@ namespace Module.TileLighting
         )]
         public bool SmoothGradient;
 
+        [Header("光的形狀")]
+        [Tooltip(
+            "把 8 方向泛洪造成的八角星形補正成正圓。關閉時看得到 8 個軸向偏亮的光芒；"
+                + "繞牆繞路多出來的衰減不受影響"
+        )]
+        public bool CircularFalloff = true;
+
+        [Tooltip(
+            "打散光的輪廓，讓光斑看不出特定圖形。數值是光「等效距離」的起伏幅度（格），"
+                + "0 = 關閉。噪點錨在世界格線上，光源移動時光斑形狀會跟著地形變化"
+        )]
+        [Range(0f, 3f)]
+        public float LightShapeNoise;
+
+        [Tooltip("噪點的尺度（幾格一個起伏），越小輪廓越碎")]
+        [Min(0.1f)]
+        public float LightShapeNoiseScale = 4f;
+
         [Header("牆面光照")]
         [Tooltip(
             "牆面被光「直接照射」時的加亮倍率，模擬 3D 中垂直牆面正對光源的受光角度；"

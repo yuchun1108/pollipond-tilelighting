@@ -346,9 +346,11 @@ namespace Module.TileLighting
 
         /// <summary>
         /// 把單一光源的泛洪結果做兩項修飾後累加進 result（只掃光源 reach 的 bbox 範圍）：
-        /// 1. 圓化補正——octile 度量會讓 8 個軸向偏亮（八角星形），每格乘上
+        /// 1. 圓化補正（CircularFalloff）——octile 度量會讓 8 個軸向偏亮（八角星形），每格乘上
         ///    atten^(歐氏 − octile)，開闊處恰好還原成正圓的歐氏衰減，遮蔽繞路的額外衰減保留。
-        /// 2. 牆面直射加亮——模擬 3D 中垂直牆面正對光源的受光角度：
+        /// 2. 形狀噪點（LightShapeNoise）——同樣改「等效距離」而非直接改亮度，
+        ///    所以打散的是光斑輪廓、不會變成雜訊顆粒。與圓化補正各自獨立。
+        /// 3. 牆面直射加亮——模擬 3D 中垂直牆面正對光源的受光角度：
         ///    facing 用牆面法線與朝光方向的內積，再以視線檢查（LOS raycast）判斷是否被直接照射，
         ///    被遮住（繞牆、柱子陰影）的牆維持原亮度。
         /// </summary>
@@ -366,6 +368,11 @@ namespace Module.TileLighting
         {
             int width = grid.Width;
             float wallBoost = settings.WallDirectBoost;
+            bool circular = settings.CircularFalloff;
+            float noiseStrength = settings.LightShapeNoise;
+            // 噪點錨在世界格線上：子格 index → cell 座標，與光源位置、bounds 無關
+            float invSub = 1f / grid.Subdivisions;
+            float invNoiseScale = 1f / Mathf.Max(settings.LightShapeNoiseScale, 0.1f);
             for (int y = minY; y <= maxY; y++)
             {
                 int rowStart = y * width;
@@ -381,7 +388,20 @@ namespace Module.TileLighting
                     float dy = y + 0.5f - local.y;
                     float euclid = Mathf.Sqrt(dx * dx + dy * dy);
                     float octile = OctileDistance(Mathf.Abs(dx), Mathf.Abs(dy));
-                    Vector3 corrected = value * Mathf.Pow(stepAtten, euclid - octile);
+
+                    // 修飾都做在「等效距離」上，最後一次換算回亮度
+                    float extraDistance = circular ? euclid - octile : 0f;
+                    if (noiseStrength > 0f)
+                    {
+                        extraDistance +=
+                            noiseStrength
+                            * SampleShapeNoise(
+                                (grid.OriginCell.x + (x + 0.5f) * invSub) * invNoiseScale,
+                                (grid.OriginCell.y + (y + 0.5f) * invSub) * invNoiseScale
+                            );
+                    }
+                    Vector3 corrected =
+                        extraDistance != 0f ? value * Mathf.Pow(stepAtten, extraDistance) : value;
 
                     // Soft knee：整體下移 cutoff 再歸零（保色相），亮度在 Range 處平滑降到 0 而非截斷
                     float maxChannel = MaxChannel(corrected);
@@ -473,6 +493,18 @@ namespace Module.TileLighting
                 }
             }
             return visibleCount / (float)WallBoostRayCount;
+        }
+
+        // Perlin 在負座標會鏡像、在整數格點恆為 0.5，取樣前平移到正座標並錯開格點
+        private const float NoiseOrigin = 1024.37f;
+
+        /// <summary>
+        /// 空間連續的 −1~1 噪點（已除以尺度的噪點空間座標）。
+        /// 連續才會打散成形狀；若用不連續的亂數會變成雜訊顆粒。
+        /// </summary>
+        private static float SampleShapeNoise(float noiseX, float noiseY)
+        {
+            return (Mathf.PerlinNoise(noiseX + NoiseOrigin, noiseY + NoiseOrigin) - 0.5f) * 2f;
         }
 
         private static float MaxChannel(Vector3 value)

@@ -252,6 +252,29 @@ tilemap 畫成 stencil / mask——那本身就需要牆頂專用 pass 與材質
 還多一次 draw 與一張 RT。用 LayerMask 過濾 renderer 也沒用：壓暗是 blend 到已合成
 的畫面上，不是逐 renderer 的。
 
+### 14. 光斑形狀的修飾都做在「等效距離」上
+
+`AddDirectLight` 有兩項形狀修飾，共用同一個出口：`value × atten^extraDistance`。
+
+- **圓化補正**（`CircularFalloff`，預設開）：泛洪走 8 方向、距離度量是 octile，
+  8 個軸向的 octile 比歐氏短 → 那些方向偏亮，形成八角星。補正是 `extraDistance +=
+  euclid − octile`（恆 ≥ 0，純壓暗），開闊處剛好還原成正圓的歐氏衰減，
+  繞牆繞路多出來的衰減原樣保留。關掉就看得到八角星。
+- **形狀噪點**（`LightShapeNoise`，預設 0 = 關）：`extraDistance += strength × noise`，
+  noise 是 `Mathf.PerlinNoise` 取的 −1~1 空間連續值。
+
+**為什麼加在距離而不是亮度**：直接對亮度加噪點會變成雜訊顆粒；加在等效距離上等於
+讓「光走到這裡花的距離」有起伏，視覺上是輪廓變不規則，這才是想要的效果。
+連續噪點（Perlin）也是必要的，不連續的亂數一樣會變顆粒。
+
+噪點錨在**世界 cell 座標**（`OriginCell + 子格 index / Subdivisions`），與光源位置和
+bounds 都無關，所以多盞燈的噪點一致、燈移動時光斑形狀隨位置變化（像地面凹凸）。
+`Mathf.PerlinNoise` 在負座標會鏡像、在整數格點恆回 0.5，取樣前加 `NoiseOrigin` 平移避開。
+
+只作用在**直接光**：反彈光本來就糊，加了看不出來還多付成本。
+成本是每光源、每子格一次 `PerlinNoise`（限在光源 bbox 內）；若 profiler 上看得到，
+改成建 grid 時烘一張噪點表即可（世界錨定，本來就與光源無關）。
+
 ## 已知限制
 
 - 相機需**正交且不旋轉**（世界座標換算走 inverse VP / 螢幕反推）。
