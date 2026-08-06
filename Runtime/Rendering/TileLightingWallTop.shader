@@ -46,7 +46,6 @@ Shader "TileLighting/WallTop"
             {
                 COMMON_2D_OUTPUTS
                 half4 color : COLOR;
-                float2 worldPosXY : TEXCOORD8;
             };
 
             #include "Packages/com.unity.render-pipelines.universal/Shaders/2D/Include/2DCommon.hlsl"
@@ -68,7 +67,6 @@ Shader "TileLighting/WallTop"
 
                 Varyings o = CommonUnlitVertex(input);
                 o.color = input.color *_Color * unity_SpriteColor;
-                o.worldPosXY = TransformObjectToWorld(input.positionOS).xy;
                 return o;
             }
 
@@ -76,9 +74,19 @@ Shader "TileLighting/WallTop"
             {
                 half4 color = CommonUnlitFragment(input, input.color);
 
+                // 世界座標必須與 composite 用同一套推導（由 positionCS 反推），不能用頂點內插值：
+                // 兩者數學上同一點但浮點結果差最後幾個 bit，取樣點落在 texel 邊界時會各自
+                // 取到不同子格，預除補償抵銷不掉，畫面上留下 1px 亮線（相機移動時忽隱忽現）
+                float2 screenUV = input.positionCS.xy / _ScaledScreenParams.xy;
+                float2 worldPosXY = ComputeWorldSpacePosition(
+                    screenUV,
+                    UNITY_NEAR_CLIP_VALUE,
+                    UNITY_MATRIX_I_VP
+                ).xy;
+
                 // 除掉全螢幕壓暗、換成牆頂該吃的光；系統沒運作時完全不動
-                half3 screenFactor = SampleTileLightFactor(input.worldPosXY);
-                half3 topFactor = SampleTileLightWallTopFactor(input.worldPosXY);
+                half3 screenFactor = SampleTileLightFactor(worldPosXY);
+                half3 topFactor = SampleTileLightWallTopFactor(worldPosXY);
                 color.rgb *= lerp(half3(1.0, 1.0, 1.0), topFactor / screenFactor, _TileLightActive);
                 return color;
             }

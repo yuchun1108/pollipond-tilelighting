@@ -45,8 +45,8 @@ Core Keeper 風格的 2D tile 光照：光從光源在格子間 BFS 泛洪擴散
   沒有半透光的中間狀態，格子只有 solid / 非 solid 兩種（見決策 8）。
 - 空格（Ground 沒鋪 tile / 沒 SetCell）：透光、albedo 黑（光可通過但不反彈）。
 - 沒登記在 Tile Entries（`TilemapLightingMapSource` 上）的地板 tile：albedo 白。
-- 牆面（WallFace 層）光照不讀，純顯示用。牆面的受光來自實心區最南那列：
-  南面表面子格受光後由 `FillWallFaces` 往上補滿一格 tile 的高度。
+- 牆面（WallFace 層）光照不讀，純顯示用。**只畫南面**，所以實心格只收從南邊進來的
+  光（見決策 15）。南面表面子格受光後由 `FillWallFaces` 往上補滿一格 tile 的高度。
 - **光照平面 = 地板平面**：grid 貼齊格線、不做任何位移。牆頂被畫在抬高的位置，
   這件事由 `TileLighting/WallTop` shader 在取樣時處理（見決策 10）。
 
@@ -271,6 +271,31 @@ bounds 都無關，所以多盞燈的噪點一致、燈移動時光斑形狀隨�
 只作用在**直接光**：反彈光本來就糊，加了看不出來還多付成本。
 成本是每光源、每子格一次 `PerlinNoise`（限在光源 bbox 內）；若 profiler 上看得到，
 改成建 grid 時烘一張噪點表即可（世界錨定，本來就與光源無關）。
+
+### 15. 三個漏光 / 破圖修正（同一批）
+
+**a. 實心格只收南向光。** `Flood` 原本讓光從任何方向進入實心格，但這個投影只畫得出
+南面（WallFace 只有南面），同一格的值被當成「北面」和「南面」兩用 → 一格厚的牆會把
+北側房間的光透到南側的牆面上（Subdivisions = 1 時整片透，= 2 時上半截透，因為
+`FillWallFaces` 用 `Vector3.Max` 蓋不掉北子格已有的值）。改成 `NeighborY[dir] > 0`
+才收，語意變成「牆面的光來自它腳下那格地板」。
+順帶：`FillWallFaces` 的 `Max` 現在已與直接覆寫等價（上層子格不可能再被點亮），沒動它。
+東西向與北向的牆面從此完全不受光，`WallDirectBoost` 對它們也不再作用——那些面本來就
+沒被畫出來。**若哪天 WallFace 開始畫側面，這條要一起改。**
+
+**b. 種子視窗要套用與 `Flood` 相同的規則。** 光源被攤成周圍 3×3 的種子，那段迴圈原本
+只檢查邊界，沒有斜角檢查也沒有實心檢查，等於一個繞過 `Flood` 所有規則的後門：
+光源站在兩房對角相接的夾角格時，斜角種子直接種到牆縫另一側，接著在那邊正常泛洪
+→ 整個隔壁房被照亮。斜角條件抽成 `IsDiagonalBlocked` 給兩邊共用，避免再度不同步。
+
+**c. 牆頂 shader 的世界座標必須與 composite 同源。** 牆頂做的是
+`× topFactor / screenFactor`，只有兩邊的 `screenFactor` **逐 bit 相等**才會精確抵銷。
+原本牆頂用頂點內插的 worldPos、composite 用 `positionCS` 反推，數學上同一點但浮點
+差最後幾個 bit；取樣點落在光照貼圖的 texel 邊界時兩者取到不同子格，抵銷失敗
+→ 畫面出現 1px 的未壓暗亮線，相機移動時忽隱忽現（Point filter 下最明顯）。
+牆頂改成同樣由 `positionCS` 反推即可。**所有做預除補償的 shader 都適用這條**；
+`TileLighting/Unlit` 本來就是這樣，sprite 系列仍用內插座標（Immunity 預設 0
+不做除法，所以沒發作）——哪天有人把 sprite 的 Immunity 調起來就會中同一個坑。
 
 ## 已知限制
 

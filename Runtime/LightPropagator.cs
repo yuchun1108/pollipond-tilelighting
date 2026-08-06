@@ -120,6 +120,7 @@ namespace Module.TileLighting
                 // 種子與傳播才會無縫銜接（atten^(a+b) = atten^a × atten^b），
                 // 光場隨位置連續滑動、種子視窗移動時不會跳動。
                 // 視窗只深入相鄰格 1 子格，光貼牆時最多照亮牆的表面子格、不會穿牆。
+                // 斜角與實心格的規則必須與 Flood 一致，否則種子會繞過那裡的檢查。
                 for (int oy = -1; oy <= 1; oy++)
                 {
                     for (int ox = -1; ox <= 1; ox++)
@@ -127,6 +128,23 @@ namespace Module.TileLighting
                         int cx = containX + ox;
                         int cy = containY + oy;
                         if (cx < 0 || cx >= grid.Width || cy < 0 || cy >= grid.Height)
+                        {
+                            continue;
+                        }
+                        // 斜角種子要和泛洪套用同一條規則，否則光源站在夾角格時，
+                        // 種子會直接種到牆縫的另一側、繞過 Flood 的檢查
+                        if (
+                            ox != 0
+                            && oy != 0
+                            && settings.BlockDiagonalLeak
+                            && IsDiagonalBlocked(grid, containX, containY, ox, oy)
+                        )
+                        {
+                            continue;
+                        }
+                        int seedIndex = cy * grid.Width + cx;
+                        // 與泛洪同一條規則：實心格只收從南邊進來的光（只有南面會被畫出來）
+                        if (oy <= 0 && (ox != 0 || oy != 0) && grid.Solid[seedIndex])
                         {
                             continue;
                         }
@@ -139,7 +157,6 @@ namespace Module.TileLighting
                         {
                             continue;
                         }
-                        int seedIndex = cy * grid.Width + cx;
                         s_work[seedIndex] = Vector3.Max(s_work[seedIndex], seed);
                         s_queue.Enqueue(seedIndex);
                     }
@@ -285,11 +302,18 @@ namespace Module.TileLighting
                     bool diagonal = dir >= 4;
                     if (diagonal && blockDiagonalLeak)
                     {
-                        // 兩個共享的正交鄰格至少一格要透光，避免光穿過斜角牆縫
-                        if (solid[y * width + nx] && solid[ny * width + x])
+                        if (IsDiagonalBlocked(grid, x, y, NeighborX[dir], NeighborY[dir]))
                         {
                             continue;
                         }
+                    }
+
+                    int neighborIndex = ny * width + nx;
+                    // 實心格只有南面會被畫出來（WallFace 只畫南面），所以只收從南邊進來的光。
+                    // 不限制的話一格厚的牆會把北側房間的光透到南側的牆面上。
+                    if (solid[neighborIndex] && NeighborY[dir] <= 0)
+                    {
+                        continue;
                     }
 
                     Vector3 candidate = value * (diagonal ? attenDiagonal : stepAtten);
@@ -298,7 +322,6 @@ namespace Module.TileLighting
                         continue;
                     }
 
-                    int neighborIndex = ny * width + nx;
                     Vector3 current = s_work[neighborIndex];
                     if (
                         candidate.x > current.x + Epsilon
@@ -311,6 +334,15 @@ namespace Module.TileLighting
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// 斜角是否被兩片相接的牆夾住（光不該穿過牆縫）：從 (x, y) 往 (ox, oy) 斜走時，
+        /// 兩個共享的正交鄰格至少要有一格透光。ox / oy 為 ±1，目標格需已確認在範圍內。
+        /// </summary>
+        private static bool IsDiagonalBlocked(LightingGrid grid, int x, int y, int ox, int oy)
+        {
+            return grid.Solid[y * grid.Width + (x + ox)] && grid.Solid[(y + oy) * grid.Width + x];
         }
 
         private static void EnsureCapacity(int count)
