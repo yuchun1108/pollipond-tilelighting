@@ -7,7 +7,7 @@ Core Keeper 風格的 2D tile 光照：光在格子間泛洪擴散、逐格衰�
 ## 快速開始
 
 若要使用內附場景，請在 **Window > Package Manager > Tile Lighting > Samples**
-匯入 **Demo**；Unity 會將內容複製到專案的 `Assets/Samples/Tile Lighting/0.1.0/Demo`。
+匯入 **Demo**；Unity 會將內容複製到專案的 `Assets/Samples/Tile Lighting/0.1.1/Demo`。
 
 1. 2D Renderer asset 加 **Tile Lighting Render Feature**（見下表「手動掛 RenderFeature」）。
 2. **Create > Tile Lighting > Settings** 建立設定資產（環境光、反彈與傳播參數）。
