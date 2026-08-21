@@ -287,6 +287,12 @@ namespace Module.TileLighting
 
         private void LateUpdate()
         {
+            // MonoBehaviour 型的 MapSource 被銷毀時 interface 參考不會是 null，要用 Unity 的比較
+            if (_activeMapSource is UnityEngine.Object mapSourceObject && mapSourceObject == null)
+            {
+                return;
+            }
+
             if (_gridDirty)
             {
                 using (s_rebuildMarker.Auto())
