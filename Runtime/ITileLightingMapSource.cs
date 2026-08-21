@@ -12,6 +12,12 @@ namespace Module.TileLighting
     public interface ITileLightingMapSource
     {
         /// <summary>
+        /// 目前是否還能查詢。場景卸載、或所依賴的物件被銷毀時會變 false，
+        /// 系統據此跳過重算，避免對已失效的物件取值。
+        /// </summary>
+        bool IsValid { get; }
+
+        /// <summary>
         /// 每格的世界尺寸。
         /// </summary>
         Vector2 CellSize { get; }

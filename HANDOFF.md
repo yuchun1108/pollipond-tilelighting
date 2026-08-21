@@ -69,6 +69,11 @@ interface 後徹底解耦。`LightingGrid.Rebuild` 只吃 interface；`TileLight
 MapSource 不反向依賴系統 singleton；Tilemap 的 tile 變更監聽
 （`Tilemap.tilemapTileChanged`）在 `TilemapLightingMapSource` 內。
 
+MapSource 另外要回報 `IsValid`：場景卸載時 MapSource 依賴的物件（`TilemapLightingMapSource`
+的 `layoutGrid`）可能比 MapSource 元件本身先被銷毀，而系統的 `LateUpdate` 還會再跑一次。
+系統在 `LateUpdate` 開頭問 `IsValid`，一次擋掉全部座標轉換與屬性查詢，不必逐個方法加判斷。
+基底 `TileLightingMapSource` 的預設實作只檢查元件自己還在不在，子類若另有依賴要覆寫。
+
 ### 2. 自發光補償：預除法（而非排序法）
 
 全螢幕壓暗會影響所有物件，「自發光不變暗」有兩條路：

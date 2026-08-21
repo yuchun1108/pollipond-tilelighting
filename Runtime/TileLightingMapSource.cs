@@ -15,6 +15,10 @@ namespace Module.TileLighting
         public event Action MapChanged;
 
         /// <inheritdoc/>
+        // 元件本身被銷毀就不能再查詢；子類若還依賴其他物件，要覆寫並一併檢查。
+        public virtual bool IsValid => this != null;
+
+        /// <inheritdoc/>
         public abstract Vector2 CellSize { get; }
 
         /// <inheritdoc/>

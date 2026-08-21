@@ -42,6 +42,11 @@ namespace Module.TileLighting
         private Vector3 _defaultAlbedo;
 
         /// <inheritdoc/>
+        // 座標轉換全靠 layoutGrid，場景卸載時 Grid 可能比本元件先被銷毀，那之後就不能再查詢。
+        public override bool IsValid =>
+            base.IsValid && _groundTilemap != null && _groundTilemap.layoutGrid != null;
+
+        /// <inheritdoc/>
         public override Vector2 CellSize => _groundTilemap.layoutGrid.cellSize;
 
         /// <inheritdoc/>

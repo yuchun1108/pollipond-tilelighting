@@ -287,8 +287,9 @@ namespace Module.TileLighting
 
         private void LateUpdate()
         {
-            // MonoBehaviour 型的 MapSource 被銷毀時 interface 參考不會是 null，要用 Unity 的比較
-            if (_activeMapSource is UnityEngine.Object mapSourceObject && mapSourceObject == null)
+            // MonoBehaviour 型的 MapSource 被銷毀時 interface 參考不會是 null，
+            // 而且它依賴的 Tilemap/Grid 也可能先失效，兩者都由 IsValid 一併判斷。
+            if (_activeMapSource == null || !_activeMapSource.IsValid)
             {
                 return;
             }
