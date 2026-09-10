@@ -30,8 +30,10 @@ namespace Module.TileLighting
         private static readonly ProfilerMarker s_uploadMarker = new("TileLighting.UploadTexture");
         private static readonly ProfilerMarker s_wallTopMarker = new("TileLighting.WallTopLight");
 
-        // 系統尚未 Awake 前先註冊的光源暫存區
-        private static readonly List<TileLightSource2D> s_pendingSources = new();
+        // 目前啟用中的所有光源。**不綁定任何一個 system 實例**：
+        // 光源可能活得比 system 久（例如光源在不會卸載的場景裡，而 system 隨關卡場景一起重建），
+        // 那時光源不會再收到 OnEnable，只能靠這份清單讓新的 system 在 Awake 補收。
+        private static readonly List<TileLightSource2D> s_liveSources = new();
 
         [SerializeField]
         [Tooltip(
@@ -118,17 +120,24 @@ namespace Module.TileLighting
         public double LastUploadMilliseconds { get; private set; }
 
         /// <summary>
-        /// 註冊光源；系統尚未初始化時會先暫存，Awake 後補登。
+        /// 註冊光源。一律記進 <see cref="s_liveSources"/>，系統存在時同時登記到系統上；
+        /// 系統還沒出現、或之後被重建，都靠那份清單補回來。
         /// </summary>
         public static void RegisterSource(TileLightSource2D source)
         {
+            if (source == null)
+            {
+                return;
+            }
+
+            if (!s_liveSources.Contains(source))
+            {
+                s_liveSources.Add(source);
+            }
+
             if (Instance != null)
             {
                 Instance.AddSource(source);
-            }
-            else if (!s_pendingSources.Contains(source))
-            {
-                s_pendingSources.Add(source);
             }
         }
 
@@ -137,7 +146,7 @@ namespace Module.TileLighting
         /// </summary>
         public static void UnregisterSource(TileLightSource2D source)
         {
-            s_pendingSources.Remove(source);
+            s_liveSources.Remove(source);
             if (Instance != null)
             {
                 Instance.RemoveSource(source);
@@ -211,14 +220,15 @@ namespace Module.TileLighting
             }
             AllocateBuffers();
 
-            foreach (TileLightSource2D source in s_pendingSources)
+            // **不能清掉 s_liveSources**：光源只在 OnEnable 註冊一次，
+            // 系統被重建時（例如關卡場景卸載後重載）它不會再註冊，下一個系統還要靠這份清單。
+            foreach (TileLightSource2D source in s_liveSources)
             {
-                if (!_sources.Contains(source))
+                if (source != null && !_sources.Contains(source))
                 {
                     _sources.Add(source);
                 }
             }
-            s_pendingSources.Clear();
 
             _gridDirty = true;
             _lightDirty = true;
